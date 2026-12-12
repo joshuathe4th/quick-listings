@@ -467,32 +467,86 @@ function pickCategory(sex, onPick) {
 // ---------- export ----------
 async function renderExport() {
   $('#heading').textContent = 'Export to Crosslist';
-  const items = (await db.allItems()).filter((i) => i.status !== 'exported').sort((a, b) => a.createdAt - b.createdAt);
-  const counts = skuCounts(items);
-  const checked = items.map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
-  const bad = checked.filter((c) => c.errors.length);
-  const warn = checked.filter((c) => !c.errors.length && c.warnings.length);
-  const photoCount = items.reduce((s, i) => s + i.photos.length, 0);
+  const all = (await db.allItems()).filter((i) => i.status !== 'exported').sort((a, b) => a.createdAt - b.createdAt);
+  const counts = skuCounts(all);
+  const rows = all.map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
+  const ready = rows.filter((r) => !r.errors.length);
+  const blocked = rows.filter((r) => r.errors.length);
+  const picked = new Set(ready.map((r) => r.it.id));
+  const thumbs = new Map();
 
   view.innerHTML = `
-    <div class="card"><h2>${items.length} items · ${photoCount} photos</h2>
-      ${bad.length ? `<p><span class="pill err">${bad.length} need fixing</span> Crosslist rejects the whole file if any row has an error.</p>` : '<p><span class="pill ok">All set</span> Every item passes Crosslist’s checks.</p>'}
-      <div class="list">${[...bad, ...warn].map((c) => `<div class="it" data-id="${c.it.id}"><div class="meta">
-        <div class="t">${esc(c.it.sku)} · ${esc(c.it.title || 'Untitled')}</div>
-        <ul class="issues">${c.errors.map((e) => `<li class="err">${esc(e)}</li>`).join('')}${c.warnings.map((w) => `<li class="warn">${esc(w)}</li>`).join('')}</ul>
-      </div></div>`).join('')}</div>
-    </div>
+    <div class="card"><div class="row" style="align-items:center">
+      <h2 style="margin:0" id="sum"></h2>
+      <button class="link" id="toggleAll" style="flex:0 0 auto"></button></div></div>
+    <div class="list" id="readyList"></div>
+    ${blocked.length ? `<div class="card" style="margin-top:12px"><h2>Can't export yet (${blocked.length})</h2>
+      <p class="hint">Missing details. Tap one to fix it.</p></div><div class="list" id="blockedList"></div>` : ''}
     <div class="card" id="out" hidden><h2>Files</h2>
       <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map (columns should match by name).</p>
       <div class="row" style="flex-wrap:wrap" id="outBtns"></div>
-      <p style="margin-top:12px"><button class="btn block" id="mark">Mark these ${items.length} as exported</button></p>
+      <p style="margin-top:12px"><button class="btn block" id="mark"></button></p>
     </div>`;
-  view.querySelectorAll('.it[data-id]').forEach((r) => (r.onclick = () => go('#/item/' + r.dataset.id)));
 
-  const d = dock(`<button class="btn primary" id="build" ${bad.length || !items.length ? 'disabled' : ''}>Build CSV + photos ZIP</button>`);
+  const rowHtml = (r, selectable) => `
+    ${selectable ? `<input type="checkbox" class="pick" ${picked.has(r.it.id) ? 'checked' : ''} aria-label="Include ${esc(r.it.sku)}">` : '<span class="pick-x">✕</span>'}
+    <div class="noimg"></div>
+    <div class="meta"><div class="t">${esc(r.it.title || 'Untitled')}</div>
+      <div class="s">${esc(r.it.sku)}${r.it.price !== '' && r.it.price != null ? ' · $' + esc(r.it.price) : ''} · ${r.it.photos.length} photo${r.it.photos.length === 1 ? '' : 's'}</div>
+      ${r.errors.length ? `<ul class="issues">${r.errors.map((e) => `<li class="err">${esc(e)}</li>`).join('')}</ul>`
+        : r.warnings.length ? `<ul class="issues">${r.warnings.map((w) => `<li class="warn">${esc(w)}</li>`).join('')}</ul>` : ''}
+    </div>`;
+
+  const addRow = (box, r, selectable) => {
+    const el = document.createElement('div');
+    el.className = 'it' + (selectable ? ' sel' : ' blocked');
+    el.innerHTML = rowHtml(r, selectable);
+    if (selectable) {
+      el.onclick = (e) => {
+        const cb = el.querySelector('.pick');
+        if (e.target !== cb) cb.checked = !cb.checked;
+        cb.checked ? picked.add(r.it.id) : picked.delete(r.it.id);
+        update();
+      };
+    } else el.onclick = () => go('#/item/' + r.it.id);
+    box.appendChild(el);
+    if (r.it.photos[0]) db.getPhoto(r.it.photos[0]).then((b) => {
+      if (!b) return;
+      const img = document.createElement('img');
+      img.src = objUrl(b);
+      el.querySelector('.noimg').replaceWith(img);
+    });
+  };
+  ready.forEach((r) => addRow($('#readyList'), r, true));
+  blocked.forEach((r) => addRow($('#blockedList'), r, false));
+  if (!ready.length) $('#readyList').innerHTML = '<div class="empty">No items are ready yet.</div>';
+
+  const d = dock('<button class="btn primary" id="build"></button>');
+  const selected = () => ready.filter((r) => picked.has(r.it.id)).map((r) => r.it);
+
+  function update() {
+    const sel = selected();
+    const photos = sel.reduce((n, i) => n + i.photos.length, 0);
+    $('#sum').textContent = `${sel.length} of ${ready.length} ready selected · ${photos} photo${photos === 1 ? "" : "s"}`;
+    $('#toggleAll').textContent = sel.length === ready.length ? 'Deselect all' : 'Select all';
+    $('#toggleAll').hidden = !ready.length;
+    $('#build', d).textContent = `Build CSV + ZIP (${sel.length})`;
+    $('#build', d).disabled = !sel.length;
+    $('#out').hidden = true; // selection changed, files need rebuilding
+  }
+  $('#toggleAll').onclick = () => {
+    const all = selected().length === ready.length;
+    ready.forEach((r) => (all ? picked.delete(r.it.id) : picked.add(r.it.id)));
+    view.querySelectorAll('#readyList .pick').forEach((cb) => (cb.checked = !all));
+    update();
+  };
+  update();
+
   $('#build', d).onclick = async () => {
-    $('#build', d).disabled = true;
-    $('#build', d).textContent = 'Building…';
+    const items = selected();
+    const btn = $('#build', d);
+    btn.disabled = true;
+    btn.textContent = 'Building…';
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
       const csv = new File([buildCsv(items, settings)], `quick-listings-${stamp}.csv`, { type: 'text/csv' });
@@ -504,16 +558,15 @@ async function renderExport() {
         }
       }
       const zip = new File([await makeZip(files)], `quick-listings-photos-${stamp}.zip`, { type: 'application/zip' });
-      showOutputs(csv, zip);
-      $('#build', d).textContent = 'Rebuild';
+      showOutputs(csv, zip, items);
     } catch (e) {
       toast('Export failed: ' + e.message);
-      $('#build', d).textContent = 'Build CSV + photos ZIP';
     }
-    $('#build', d).disabled = false;
+    btn.disabled = false;
+    btn.textContent = `Rebuild (${items.length})`;
   };
 
-  function showOutputs(csv, zip) {
+  function showOutputs(csv, zip, items) {
     $('#out').hidden = false;
     const btns = $('#outBtns');
     btns.innerHTML = '';
@@ -526,13 +579,15 @@ async function renderExport() {
     };
     const canShare = navigator.canShare?.({ files: [csv, zip] });
     if (canShare) add('Share / Save both', () => navigator.share({ files: [csv, zip], title: 'Quick Listings export' }).catch(() => {}), true);
-    add(`Download CSV`, () => download(csv));
+    add('Download CSV', () => download(csv));
     add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => download(zip));
+    $('#mark').textContent = `Mark these ${items.length} as exported`;
     $('#mark').onclick = async () => {
       for (const it of items) { it.status = 'exported'; it.exportedAt = Date.now(); await db.putItem(it); }
       toast(`Marked ${items.length} as exported`);
       go('#/');
     };
+    $('#out').scrollIntoView({ behavior: 'smooth' });
   }
 }
 
