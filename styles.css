@@ -200,3 +200,5 @@ textarea { min-height: 96px; resize: vertical; }
 .tile.selectable:not(.picked) .tile-img > img { opacity: .6; }
 #settingsBtn { width: 44px; height: 44px; }
 #settingsBtn img { width: 26px; height: 26px; display: block; margin: auto; }
+.tabs .act { font-size: 21px; }
+.tabs:has(.act) { gap: 16px; }

@@ -126,7 +126,8 @@ async function renderList() {
     <div class="tabs">
       ${selecting ? `
         <button class="act" id="actDelete">Delete</button>
-        <button class="act" id="actArchive">${tab === 'done' ? 'Restore' : 'Archive'}</button>` : `
+        <button class="act" id="actArchive">${tab === 'done' ? 'Restore' : 'Archive'}</button>
+        <button class="act" id="actDup">Duplicate</button>` : `
         <button data-tab="todo" class="${tab === 'todo' ? 'on' : ''}">Items (${todo.length})</button>
         <button data-tab="done" class="${tab === 'done' ? 'on' : ''}">Archive (${done.length})</button>`}
       <button class="selbtn ${selecting ? 'on' : ''}" id="selToggle" aria-label="${selecting ? 'Done selecting' : 'Select items'}" ${shown.length ? '' : 'hidden'}>
@@ -145,6 +146,14 @@ async function renderList() {
       if (!confirm(`Delete ${sel.length} item${sel.length === 1 ? '' : 's'} and ${sel.length === 1 ? 'its' : 'their'} photos? This can't be undone.`)) return;
       for (const it of sel) { for (const p of it.photos) await db.deletePhoto(p); await db.deleteItem(it.id); }
       toast(`Deleted ${sel.length}`);
+      selecting = false; homePicked.clear(); render();
+    };
+    $('#actDup').onclick = async () => {
+      const sel = pickedItems();
+      if (!sel.length) return toast('Select items first');
+      for (const it of [...sel].reverse()) await createItem(it);
+      settings.listTab = 'todo'; saveSettings();
+      toast(`Duplicated ${sel.length}. Copies have new SKUs and no photos.`);
       selecting = false; homePicked.clear(); render();
     };
     $('#actArchive').onclick = async () => {
