@@ -61,8 +61,8 @@ main.flush { padding-left: 0; padding-right: 0; }
 /* ---------- bottom bars ---------- */
 .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; }
 .xbar { display: grid; grid-template-columns: 1fr 84px; height: calc(64px + var(--safe-b)); }
-.xbar-go { display: flex; align-items: flex-start; gap: 25px; border: 0; background: var(--orange); color: var(--white);
-  padding: 14px 0 0 35px; font: 32px/36px var(--pixel); text-align: left; }
+.xbar-go { display: flex; align-items: flex-start; gap: 16px; border: 0; background: var(--orange); color: var(--white);
+  padding: 20px 0 0 28px; font: 22px/24px var(--pixel); text-align: left; }
 .xbar-n { background: var(--black); color: var(--white); font: 700 20px/24px var(--bold); text-align: center; padding-top: 21px; }
 .xbar.off .xbar-go { background: var(--grey); color: var(--black); }
 .xbar.off .xbar-n { background: var(--mid); }
