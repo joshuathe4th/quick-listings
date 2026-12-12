@@ -110,6 +110,7 @@ async function renderList() {
   const tab = settings.listTab === 'done' ? 'done' : 'todo';
   const shown = tab === 'done' ? done : todo;
   const counts = skuCounts(todo);
+  const readyCount = todo.filter((it) => !checkItem(it, { skuCounts: counts, lists, settings }).errors.length).length;
 
   view.innerHTML = `
     <div class="hero">
@@ -138,7 +139,7 @@ async function renderList() {
   for (const it of shown) {
     const { errors } = checkItem(it, { skuCounts: counts, lists, settings });
     const ready = !errors.length;
-    const cap = it.status === 'exported' ? 'Exported' : ready ? 'Ready To Export' : 'Missing Items';
+    const cap = esc(it.title?.trim() || it.sku);
     const dot = it.status === 'exported' ? '' : ready
       ? '<img src="assets/dot-ready.svg" width="11.0307" height="10.8815" alt="">'
       : '<img src="assets/dot-missing.svg" width="10.9694" height="10.8815" alt="">';
@@ -146,6 +147,7 @@ async function renderList() {
     el.className = 'tile';
     el.innerHTML = `<div class="tile-img"><span class="tile-sku">${esc(it.sku)}</span></div>
       <div class="tile-cap"><span>${cap}</span>${dot}</div>`;
+    el.title = it.status === 'exported' ? 'Exported' : ready ? 'Ready to export' : 'Missing info';
     el.onclick = () => go('#/item/' + it.id);
     box.appendChild(el);
     if (it.photos?.[0]) db.getPhoto(it.photos[0]).then((b) => {
@@ -157,7 +159,7 @@ async function renderList() {
     });
   }
 
-  exportBar(todo.length, () => go('#/export'));
+  exportBar(readyCount, () => go('#/export'));
 }
 
 async function newItem(from) {
@@ -517,8 +519,9 @@ async function renderExport() {
       <div class="xbox">${ok
         ? '<img class="i-on" src="assets/check-on.svg" width="25" height="25" alt=""><img class="i-off" src="assets/check-off.svg" width="25.667" height="25.667" alt="">'
         : '<img src="assets/missing.svg" width="29" height="29" alt="">'}</div>`;
+    el.querySelector('.xthumb').onclick = (e) => { e.stopPropagation(); go('#/item/' + r.it.id); };
     el.onclick = () => {
-      if (!ok) return go('#/item/' + r.it.id);
+      if (!ok) return toast('Missing: ' + r.errors.join(', ') + '. Tap the photo to fix.');
       picked.has(r.it.id) ? picked.delete(r.it.id) : picked.add(r.it.id);
       el.classList.toggle('on', picked.has(r.it.id));
       el.classList.toggle('off', !picked.has(r.it.id));
