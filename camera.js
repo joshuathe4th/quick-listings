@@ -3,7 +3,9 @@
 
 const MAX_EDGE = 1600;
 
-export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }) {
+// mode 'shoot': Done / Next item (keeps going across items).
+// mode 'item': Exit (discards this session's shots) / Done (keeps them), for one listing.
+export async function openCamera({ mode = 'shoot', getItem, saveShot, nextItem, discardShots, onClose, toast }) {
   const el = document.createElement('div');
   el.className = 'cam';
   el.innerHTML = `
@@ -11,10 +13,13 @@ export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }
     <div class="cam-flash"></div>
     <div class="cam-top"><b class="cam-sku"></b><span class="cam-count"></span></div>
     <div class="cam-strip"></div>
-    <div class="cam-bottom">
+    <div class="cam-bottom">${mode === 'item' ? `
+      <button class="cam-btn" data-a="exit">Exit</button>
+      <button class="cam-shutter" aria-label="Take photo"></button>
+      <button class="cam-btn orange" data-a="done">Done</button>` : `
       <button class="cam-btn" data-a="done">Done</button>
       <button class="cam-shutter" aria-label="Take photo"></button>
-      <button class="cam-btn" data-a="next">Next item ›</button>
+      <button class="cam-btn orange" data-a="next">Next item ›</button>`}
     </div>`;
   document.body.appendChild(el);
   document.body.style.overflow = 'hidden';
@@ -24,6 +29,7 @@ export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }
   let stream;
   let queue = Promise.resolve();
   let thumbs = [];
+  let taken = 0;
 
   const label = () => {
     const it = getItem();
@@ -70,6 +76,7 @@ export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }
     queue = queue.then(async () => {
       const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
       await saveShot(blob);
+      taken++;
       const u = URL.createObjectURL(blob);
       thumbs.push(u);
       strip.insertAdjacentHTML('beforeend', `<img src="${u}" alt="">`);
@@ -80,7 +87,13 @@ export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }
 
   el.querySelector('.cam-shutter').onclick = shoot;
   el.querySelector('[data-a="done"]').onclick = close;
-  el.querySelector('[data-a="next"]').onclick = async () => {
+  el.querySelector('[data-a="exit"]')?.addEventListener('click', async () => {
+    await queue;
+    if (taken && !confirm(`Discard the ${taken} photo${taken === 1 ? '' : 's'} you just took?`)) return;
+    if (taken) await discardShots(taken);
+    await close();
+  });
+  el.querySelector('[data-a="next"]')?.addEventListener('click', async () => {
     await queue;
     if (!getItem().photos.length) { toast('Take a photo of this item first'); return; }
     await nextItem();
@@ -89,6 +102,6 @@ export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }
     strip.innerHTML = '';
     label();
     toast(`Now shooting ${getItem().sku}`);
-  };
+  });
   return true;
 }

@@ -176,7 +176,7 @@ textarea { min-height: 96px; resize: vertical; }
 .cam-shutter { width: 80px; height: 80px; border-radius: 50%; border: 5px solid #fff; background: rgba(255,255,255,.3); }
 .cam-shutter:active { background: #fff; transform: scale(.94); }
 .cam-btn { min-height: 52px; border: 0; background: var(--black); color: #fff; font: 18px var(--pixel); padding: 0 12px; }
-.cam-btn[data-a="next"] { background: var(--orange); }
+.cam-btn.orange { background: var(--orange); }
 
 /* ---------- pressed / busy states ---------- */
 .xbar-go:active, .xbar.busy .xbar-go { background: #c75a00; }
@@ -198,3 +198,5 @@ textarea { min-height: 96px; resize: vertical; }
 .tile.selectable .tile-img::after { content: ''; position: absolute; inset: 0; border: 4px solid transparent; }
 .tile.picked .tile-img::after { border-color: var(--orange); }
 .tile.selectable:not(.picked) .tile-img > img { opacity: .6; }
+#settingsBtn { width: 44px; height: 44px; }
+#settingsBtn img { width: 26px; height: 26px; display: block; margin: auto; }

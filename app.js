@@ -223,9 +223,16 @@ async function newItem(from) {
 }
 
 // Opens the camera on an item. Each shot saves immediately; "Next item" makes a new one.
-async function startShooting(item) {
+async function startShooting(item, mode = 'shoot') {
   let current = item;
   const ok = await openCamera({
+    mode,
+    discardShots: async (n) => {
+      current = (await db.getItem(current.id)) || current;
+      const gone = current.photos.splice(-n, n);
+      for (const p of gone) await db.deletePhoto(p);
+      await db.putItem(current);
+    },
     getItem: () => current,
     saveShot: async (blob) => {
       const pid = uid();
@@ -466,7 +473,7 @@ async function renderItem(id) {
       await db.putItem(item);
       drawPhotos(); refreshIssues();
     };
-    $('#cam').onclick = async () => { await db.putItem(item); startShooting(item); };
+    $('#cam').onclick = async () => { await db.putItem(item); gone = true; startShooting(item, 'item'); };
     $('#lib').onchange = onFiles;
   };
   drawPhotos();
