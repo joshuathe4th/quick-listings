@@ -1,0 +1,94 @@
+// Full-screen in-app camera. Every tap of the shutter saves straight to the
+// current item; "Next item" starts a new item without leaving the camera.
+
+const MAX_EDGE = 1600;
+
+export async function openCamera({ getItem, saveShot, nextItem, onClose, toast }) {
+  const el = document.createElement('div');
+  el.className = 'cam';
+  el.innerHTML = `
+    <video playsinline muted autoplay></video>
+    <div class="cam-flash"></div>
+    <div class="cam-top"><b class="cam-sku"></b><span class="cam-count"></span></div>
+    <div class="cam-strip"></div>
+    <div class="cam-bottom">
+      <button class="cam-btn" data-a="done">Done</button>
+      <button class="cam-shutter" aria-label="Take photo"></button>
+      <button class="cam-btn" data-a="next">Next item ›</button>
+    </div>`;
+  document.body.appendChild(el);
+  document.body.style.overflow = 'hidden';
+
+  const video = el.querySelector('video');
+  const strip = el.querySelector('.cam-strip');
+  let stream;
+  let queue = Promise.resolve();
+  let thumbs = [];
+
+  const label = () => {
+    const it = getItem();
+    el.querySelector('.cam-sku').textContent = it.sku;
+    el.querySelector('.cam-count').textContent = `${it.photos.length} photo${it.photos.length === 1 ? '' : 's'}`;
+  };
+
+  const close = async () => {
+    await queue;
+    stream?.getTracks().forEach((t) => t.stop());
+    thumbs.forEach((u) => URL.revokeObjectURL(u));
+    document.body.style.overflow = '';
+    el.remove();
+    onClose();
+  };
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3024 }, height: { ideal: 4032 } },
+    });
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+  } catch (e) {
+    toast('Camera not available. Allow camera access, or use Library.');
+    await close();
+    return false;
+  }
+
+  label();
+
+  const shoot = () => {
+    if (!video.videoWidth) return;
+    const w0 = video.videoWidth, h0 = video.videoHeight;
+    const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.round(w0 * scale);
+    c.height = Math.round(h0 * scale);
+    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+    navigator.vibrate?.(25);
+    const f = el.querySelector('.cam-flash');
+    f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+
+    queue = queue.then(async () => {
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+      await saveShot(blob);
+      const u = URL.createObjectURL(blob);
+      thumbs.push(u);
+      strip.insertAdjacentHTML('beforeend', `<img src="${u}" alt="">`);
+      strip.scrollLeft = strip.scrollWidth;
+      label();
+    }).catch((err) => toast('Could not save photo: ' + err.message));
+  };
+
+  el.querySelector('.cam-shutter').onclick = shoot;
+  el.querySelector('[data-a="done"]').onclick = close;
+  el.querySelector('[data-a="next"]').onclick = async () => {
+    await queue;
+    if (!getItem().photos.length) { toast('Take a photo of this item first'); return; }
+    await nextItem();
+    thumbs.forEach((u) => URL.revokeObjectURL(u));
+    thumbs = [];
+    strip.innerHTML = '';
+    label();
+    toast(`Now shooting ${getItem().sku}`);
+  };
+  return true;
+}

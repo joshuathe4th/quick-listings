@@ -1,6 +1,6 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = 'ql-v1';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'db.js', 'zip.js', 'crosslist.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
+const VERSION = 'ql-v2';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'db.js', 'zip.js', 'crosslist.js', 'camera.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

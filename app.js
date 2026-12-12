@@ -1,5 +1,6 @@
 import { db } from './db.js';
 import { makeZip } from './zip.js';
+import { openCamera } from './camera.js';
 import {
   CONDITIONS, COLORS, MEASUREMENTS, relevantMeasurements, loadCachedLists, refreshLists,
   photoName, buildCsv, buildDescription, checkItem, safeSku,
@@ -43,6 +44,22 @@ function skuCounts(items) {
     if (k) m.set(k, (m.get(k) || 0) + 1);
   }
   return m;
+}
+
+const SIZE_CHIPS = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'];
+const SIZE_ALIASES = { '2XL': 'XXL', 'XXXL': '3XL', 'SMALL': 'S', 'MEDIUM': 'M', 'LARGE': 'L', 'OS': 'One size' };
+
+// Finds the Crosslist size id for a typed size within the category's size group.
+function matchSize(label, opts) {
+  if (!label || !opts?.length) return '';
+  let v = label.trim().toUpperCase();
+  v = SIZE_ALIASES[v] || v;
+  const norm = (x) => String(x || '').trim().toUpperCase();
+  const alt = v === '3XL' ? 'XXXL' : v === 'XXXL' ? '3XL' : v;
+  const waist = (v.match(/^(\d{2})\s*[X×\/]\s*\d{2}$/) || [])[1];
+  const cands = opts.filter((s) => [v, alt, waist].includes(norm(s.us)));
+  const pick = cands.find((s) => s.sub === 'Regular') || cands.find((s) => s.sub === 'Waist') || cands[0];
+  return pick?.id || '';
 }
 
 const catById = (id) => lists?.categories.find((c) => c.id === id);
@@ -112,13 +129,45 @@ async function renderList() {
     });
   }
 
-  const d = dock(`<button class="btn primary" id="new">＋ New item</button>
+  const d = dock(`<button class="btn primary" id="shoot">📷 Shoot</button>
+    <button class="btn" id="new" aria-label="New item without camera">＋</button>
     <button class="btn" id="exp" ${todo.length ? '' : 'disabled'}>Export (${todo.length})</button>`);
+  $('#new', d).style.flex = '0 0 56px';
+  $('#shoot', d).onclick = async () => startShooting(await createItem());
   $('#new', d).onclick = () => newItem();
   $('#exp', d).onclick = () => go('#/export');
 }
 
 async function newItem(from) {
+  const item = await createItem(from);
+  go('#/item/' + item.id);
+  if (from) toast(`Copied into ${item.sku}. Add photos and change what's different.`);
+}
+
+// Opens the camera on an item. Each shot saves immediately; "Next item" makes a new one.
+async function startShooting(item) {
+  let current = item;
+  const ok = await openCamera({
+    getItem: () => current,
+    saveShot: async (blob) => {
+      const pid = uid();
+      await db.putPhoto(pid, blob);
+      current = (await db.getItem(current.id)) || current;
+      current.photos.push(pid);
+      current.updatedAt = Date.now();
+      await db.putItem(current);
+    },
+    nextItem: async () => { current = await createItem(); },
+    onClose: () => {
+      const target = '#/item/' + current.id;
+      if (location.hash === target) render(); else go(target);
+    },
+    toast,
+  });
+  if (!ok && !item.photos.length) go('#/item/' + item.id);
+}
+
+async function createItem(from) {
   const item = {
     id: uid(), sku: nextSku(), title: '', price: '', sex: '', categoryId: '', sizeId: '', sizeLabel: '',
     brand: '', condition: settings.defaultCondition, color: '', weight: '', m: {}, notes: '', internalNote: '',
@@ -129,8 +178,7 @@ async function newItem(from) {
     item.m = { ...from.m };
   }
   await db.putItem(item);
-  go('#/item/' + item.id);
-  if (from) toast(`Copied into ${item.sku}. Add photos and change what's different.`);
+  return item;
 }
 
 // ---------- photos ----------
@@ -188,8 +236,11 @@ async function renderItem(id) {
       <label class="f"><span>Sex</span><div class="seg" id="sex">
         ${['M', 'F', 'U'].map((s) => `<button type="button" data-v="${s}" class="${item.sex === s ? 'on' : ''}">${s}</button>`).join('')}
       </div></label>
+      <label class="f"><span>Size</span><div class="chips" id="sizeChips">
+        ${SIZE_CHIPS.map((z) => `<button type="button" data-v="${z}">${z}</button>`).join('')}</div>
+        <input id="sizeText" placeholder="Other size, e.g. 32, 10, 32x30" autocomplete="off" style="margin-top:6px" value="${esc(SIZE_CHIPS.includes(item.sizeLabel) ? '' : item.sizeLabel)}">
+        <span class="hint" id="sizeHint"></span></label>
       <label class="f"><span>Category</span><button type="button" class="btn block" id="catBtn" style="justify-content:flex-start;font-weight:400"></button></label>
-      <div id="sizeWrap"></div>
       <div class="grid2">
         <label class="f"><span>Brand</span><input id="brand" autocomplete="off" value="${esc(item.brand)}"></label>
         <label class="f"><span>Condition</span><select id="condition">
@@ -250,25 +301,25 @@ async function renderItem(id) {
   const drawCat = () => {
     const cat = catById(item.categoryId);
     $('#catBtn').textContent = cat ? cat.label.split(' > ').slice(-2).join(' › ') : 'Choose category…';
-    const opts = sizeOptions();
-    const wrap = $('#sizeWrap');
-    if (!opts) { wrap.innerHTML = ''; return; }
-    const subs = [...new Set(opts.map((s) => s.sub))];
-    wrap.innerHTML = `<label class="f"><span>Size (${esc(cat.group)})</span><select id="size"><option value="">—</option>
-      ${subs.map((sub) => `<optgroup label="${esc(sub || 'Sizes')}">${opts.filter((s) => s.sub === sub)
-        .map((s) => `<option value="${s.id}" ${item.sizeId === s.id ? 'selected' : ''}>${esc(s.us)}${s.uk && s.uk !== s.us ? ' (UK ' + esc(s.uk) + ')' : ''}</option>`).join('')}</optgroup>`).join('')}
-    </select></label>`;
-    $('#size').onchange = (e) => {
-      const s = opts.find((o) => o.id === e.target.value);
-      item.sizeId = s?.id || '';
-      item.sizeLabel = s ? (s.sub && s.sub !== 'Regular' ? `${s.us} ${s.sub}` : s.us) : '';
-      save();
-    };
+    drawSize();
   };
+  const drawSize = () => {
+    item.sizeId = matchSize(item.sizeLabel, sizeOptions());
+    view.querySelectorAll('#sizeChips button').forEach((b) => b.classList.toggle('on', b.dataset.v === item.sizeLabel));
+    const hint = $('#sizeHint');
+    if (!item.sizeLabel) hint.textContent = '';
+    else if (item.sizeId) hint.textContent = '✓ Matches Crosslist size';
+    else if (!item.categoryId) hint.textContent = 'Pick a category to match it to a Crosslist size';
+    else hint.textContent = sizeOptions() ? 'No matching Crosslist size for this category; it will still show in the description' : '';
+  };
+  view.querySelectorAll('#sizeChips button').forEach((b) => (b.onclick = () => {
+    item.sizeLabel = item.sizeLabel === b.dataset.v ? '' : b.dataset.v;
+    $('#sizeText').value = '';
+    drawSize(); save();
+  }));
+  $('#sizeText').addEventListener('input', (e) => { item.sizeLabel = e.target.value.trim(); drawSize(); save(); });
   $('#catBtn').onclick = () => pickCategory(item.sex, (cat) => {
     item.categoryId = cat.id;
-    const fit = sizeOptions()?.some((s) => s.id === item.sizeId);
-    if (!fit) { item.sizeId = ''; item.sizeLabel = ''; }
     if (!item.sex && cat.sex !== 'K') item.sex = cat.sex;
     view.querySelectorAll('#sex button').forEach((x) => x.classList.toggle('on', x.dataset.v === item.sex));
     drawCat(); drawMeas(); save();
@@ -322,7 +373,7 @@ async function renderItem(id) {
       box.appendChild(d);
     }
     box.insertAdjacentHTML('beforeend', `
-      <label class="addph"><b>📷</b>Camera<input type="file" accept="image/*" capture="environment" id="cam"></label>
+      <button type="button" class="addph" id="cam"><b>📷</b>Camera</button>
       <label class="addph"><b>🖼</b>Library<input type="file" accept="image/*" multiple id="lib"></label>`);
     const onFiles = async (e) => {
       const files = [...e.target.files];
@@ -337,7 +388,7 @@ async function renderItem(id) {
       await db.putItem(item);
       drawPhotos(); refreshIssues();
     };
-    $('#cam').onchange = onFiles;
+    $('#cam').onclick = async () => { await db.putItem(item); startShooting(item); };
     $('#lib').onchange = onFiles;
   };
   drawPhotos();
@@ -366,9 +417,9 @@ async function renderItem(id) {
     go('#/');
   };
 
-  const d = dock(`<button class="btn" id="copy">⧉ Copy to new</button><button class="btn primary" id="next">＋ Next item</button>`);
+  const d = dock(`<button class="btn" id="copy">⧉ Copy to new</button><button class="btn primary" id="next">📷 Next item</button>`);
   $('#copy', d).onclick = async () => { await db.putItem(item); newItem(item); };
-  $('#next', d).onclick = async () => { await db.putItem(item); newItem(); };
+  $('#next', d).onclick = async () => { gone = true; await db.putItem(item); startShooting(await createItem()); };
 }
 
 function pickCategory(sex, onPick) {
