@@ -3,22 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1f2a37">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Quick Listings">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="preload" href="assets/tiny5.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <title>Quick Listings</title>
 </head>
 <body>
   <header class="bar">
-    <button id="back" class="icon" aria-label="Back" hidden>‹</button>
-    <h1 id="heading">Quick Listings</h1>
+    <button id="back" class="icon" aria-label="Back" hidden>←</button>
+    <a class="brand" href="#/"><img src="assets/logo.svg" width="22.2222" height="17.001" alt="">QUIK LISTINGS</a>
     <button id="settingsBtn" class="icon" aria-label="Settings">⚙︎</button>
   </header>
+  <h1 id="heading" class="page-title" hidden></h1>
   <main id="view"></main>
   <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="app.js"></script>

@@ -74,11 +74,23 @@ async function render() {
   freeUrls();
   const [, page, id] = location.hash.split('/');
   $('#back').hidden = !page;
+  $('#heading').hidden = !page;
+  view.classList.remove('flush');
   document.querySelector('.dock')?.remove();
   if (page === 'item' && id) return renderItem(id);
   if (page === 'export') return renderExport();
   if (page === 'settings') return renderSettings();
   return renderList();
+}
+
+// Orange EXPORT bar with the count box, as in the design.
+function exportBar(count, onClick, label = 'EXPORT') {
+  const d = document.createElement('div');
+  d.className = 'dock xbar' + (count ? '' : ' off');
+  d.innerHTML = `<button class="xbar-go" ${count ? '' : 'disabled'}><span>${label}</span><span>→</span></button><div class="xbar-n">(${count})</div>`;
+  d.querySelector('.xbar-go').onclick = onClick;
+  document.body.appendChild(d);
+  return d;
 }
 
 function dock(html) {
@@ -91,7 +103,7 @@ function dock(html) {
 
 // ---------- list ----------
 async function renderList() {
-  $('#heading').textContent = 'Quick Listings';
+  $('#heading').textContent = '';
   const all = (await db.allItems()).sort((a, b) => b.createdAt - a.createdAt);
   const todo = all.filter((i) => i.status !== 'exported');
   const done = all.filter((i) => i.status === 'exported');
@@ -100,42 +112,52 @@ async function renderList() {
   const counts = skuCounts(todo);
 
   view.innerHTML = `
-    ${!lists ? `<div class="card"><b>Crosslist categories not loaded yet.</b> <span class="hint">Connect to the internet once and they'll load.</span></div>` : ''}
-    <div class="tabs">
-      <button data-tab="todo" class="${tab === 'todo' ? 'on' : ''}">To export (${todo.length})</button>
-      <button data-tab="done" class="${tab === 'done' ? 'on' : ''}">Exported (${done.length})</button>
+    <div class="hero">
+      <button class="hero-new" id="new" aria-label="New item"><span class="plus"></span></button>
+      <button class="hero-cam" id="shoot" aria-label="Shoot photos"><img src="assets/camera.svg" width="42" height="42" alt=""></button>
     </div>
-    <div class="list" id="items">${shown.length ? '' : `<div class="empty">${tab === 'todo' ? 'No items yet. Tap <b>New item</b> to start.' : 'Nothing exported yet.'}</div>`}</div>`;
+    ${!lists ? '<p class="hint" style="margin:12px 7px 0">Crosslist categories load the first time you’re online.</p>' : ''}
+    <div class="tabs">
+      <button data-tab="todo" class="${tab === 'todo' ? 'on' : ''}">Items (${todo.length})</button>
+      <button data-tab="done" class="${tab === 'done' ? 'on' : ''}">Archive (${done.length})</button>
+    </div>
+    <div class="tiles" id="items"></div>`;
 
   view.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => { settings.listTab = b.dataset.tab; saveSettings(); render(); }));
+  $('#new').onclick = () => newItem();
+  $('#shoot').onclick = async () => startShooting(await createItem());
 
   const box = $('#items');
+  if (!shown.length && tab === 'todo') {
+    box.innerHTML = `<button class="tile add" id="addNew"><div class="tile-img"><span class="plus grey"></span></div>
+      <div class="tile-cap"><span>Add New</span><img src="assets/dot-add.svg" width="11" height="11" alt=""></div></button>`;
+    $('#addNew').onclick = () => newItem();
+  } else if (!shown.length) {
+    box.innerHTML = '<p class="hint">Nothing archived yet. Exported items land here.</p>';
+  }
   for (const it of shown) {
-    const { errors, warnings } = checkItem(it, { skuCounts: counts, lists, settings });
-    const pill = it.status === 'exported' ? '<span class="pill done">Exported</span>'
-      : errors.length ? `<span class="pill err">${errors.length} to fix</span>`
-      : warnings.length ? '<span class="pill warn">Ready*</span>' : '<span class="pill ok">Ready</span>';
-    const row = document.createElement('div');
-    row.className = 'it';
-    row.innerHTML = `<div class="noimg"></div><div class="meta"><div class="t">${esc(it.title || 'Untitled')}</div>
-      <div class="s">${esc(it.sku)}${it.price !== '' && it.price != null ? ' · $' + esc(it.price) : ''}</div></div>${pill}`;
-    row.onclick = () => go('#/item/' + it.id);
-    box.appendChild(row);
+    const { errors } = checkItem(it, { skuCounts: counts, lists, settings });
+    const ready = !errors.length;
+    const cap = it.status === 'exported' ? 'Exported' : ready ? 'Ready To Export' : 'Missing Items';
+    const dot = it.status === 'exported' ? '' : ready
+      ? '<img src="assets/dot-ready.svg" width="11.0307" height="10.8815" alt="">'
+      : '<img src="assets/dot-missing.svg" width="10.9694" height="10.8815" alt="">';
+    const el = document.createElement('button');
+    el.className = 'tile';
+    el.innerHTML = `<div class="tile-img"><span class="tile-sku">${esc(it.sku)}</span></div>
+      <div class="tile-cap"><span>${cap}</span>${dot}</div>`;
+    el.onclick = () => go('#/item/' + it.id);
+    box.appendChild(el);
     if (it.photos?.[0]) db.getPhoto(it.photos[0]).then((b) => {
       if (!b) return;
       const img = document.createElement('img');
       img.src = objUrl(b);
-      row.firstChild.replaceWith(img);
+      img.alt = '';
+      el.querySelector('.tile-img').prepend(img);
     });
   }
 
-  const d = dock(`<button class="btn primary" id="shoot">📷 Shoot</button>
-    <button class="btn" id="new" aria-label="New item without camera">＋</button>
-    <button class="btn" id="exp" ${todo.length ? '' : 'disabled'}>Export (${todo.length})</button>`);
-  $('#new', d).style.flex = '0 0 56px';
-  $('#shoot', d).onclick = async () => startShooting(await createItem());
-  $('#new', d).onclick = () => newItem();
-  $('#exp', d).onclick = () => go('#/export');
+  exportBar(todo.length, () => go('#/export'));
 }
 
 async function newItem(from) {
@@ -267,7 +289,7 @@ async function renderItem(id) {
     <div class="card" id="issuesCard"><h2>Before export</h2><ul class="issues" id="issues"></ul></div>
 
     <div class="card"><div class="row">
-      <button class="btn" id="markToggle">${item.status === 'exported' ? 'Move back to “To export”' : 'Mark as exported'}</button>
+      <button class="btn" id="markToggle">${item.status === 'exported' ? 'Move back to Items' : 'Move to Archive'}</button>
       <button class="btn danger" id="del">Delete item</button></div></div>`;
 
   const root = view.firstElementChild;
@@ -373,8 +395,8 @@ async function renderItem(id) {
       box.appendChild(d);
     }
     box.insertAdjacentHTML('beforeend', `
-      <button type="button" class="addph" id="cam"><b>📷</b>Camera</button>
-      <label class="addph"><b>🖼</b>Library<input type="file" accept="image/*" multiple id="lib"></label>`);
+      <button type="button" class="addph" id="cam"><img src="assets/camera.svg" width="42" height="42" alt="">Camera</button>
+      <label class="addph"><span class="plus grey"></span>Library<input type="file" accept="image/*" multiple id="lib"></label>`);
     const onFiles = async (e) => {
       const files = [...e.target.files];
       if (!files.length) return;
@@ -426,7 +448,7 @@ async function renderItem(id) {
     go('#/');
   };
 
-  const d = dock(`<button class="btn" id="copy">⧉ Copy to new</button><button class="btn primary" id="next">📷 Next item</button>`);
+  const d = dock(`<button class="btn" id="copy">Copy</button><button class="btn primary" id="next">Next item →</button>`);
   $('#copy', d).onclick = async () => { await db.putItem(item); newItem(item); };
   $('#next', d).onclick = async () => { gone = true; await db.putItem(item); startShooting(await createItem()); };
 }
@@ -466,87 +488,79 @@ function pickCategory(sex, onPick) {
 
 // ---------- export ----------
 async function renderExport() {
-  $('#heading').textContent = 'Export to Crosslist';
+  $('#heading').textContent = 'Export';
   const all = (await db.allItems()).filter((i) => i.status !== 'exported').sort((a, b) => a.createdAt - b.createdAt);
   const counts = skuCounts(all);
   const rows = all.map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
   const ready = rows.filter((r) => !r.errors.length);
-  const blocked = rows.filter((r) => r.errors.length);
   const picked = new Set(ready.map((r) => r.it.id));
-  const thumbs = new Map();
 
   view.innerHTML = `
-    <div class="card"><div class="row" style="align-items:center">
-      <h2 style="margin:0" id="sum"></h2>
-      <button class="link" id="toggleAll" style="flex:0 0 auto"></button></div></div>
-    <div class="list" id="readyList"></div>
-    ${blocked.length ? `<div class="card" style="margin-top:12px"><h2>Can't export yet (${blocked.length})</h2>
-      <p class="hint">Missing details. Tap one to fix it.</p></div><div class="list" id="blockedList"></div>` : ''}
-    <div class="card" id="out" hidden><h2>Files</h2>
-      <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map (columns should match by name).</p>
-      <div class="row" style="flex-wrap:wrap" id="outBtns"></div>
-      <p style="margin-top:12px"><button class="btn block" id="mark"></button></p>
+    ${ready.length ? `<div class="xhead"><span class="hint" id="sum"></span><button class="link" id="toggleAll"></button></div>` : ''}
+    <div class="xlist" id="xlist">${rows.length ? '' : '<p class="hint" style="padding:0 17px">No items to export yet.</p>'}</div>
+    <div class="sheet" id="out" hidden>
+      <div class="sheet-title">Files ready</div>
+      <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map.</p>
+      <div id="outBtns" class="sheet-btns"></div>
+      <button class="sbtn ghost" id="mark"></button>
     </div>`;
+  view.classList.add('flush');
 
-  const rowHtml = (r, selectable) => `
-    ${selectable ? `<input type="checkbox" class="pick" ${picked.has(r.it.id) ? 'checked' : ''} aria-label="Include ${esc(r.it.sku)}">` : '<span class="pick-x">✕</span>'}
-    <div class="noimg"></div>
-    <div class="meta"><div class="t">${esc(r.it.title || 'Untitled')}</div>
-      <div class="s">${esc(r.it.sku)}${r.it.price !== '' && r.it.price != null ? ' · $' + esc(r.it.price) : ''} · ${r.it.photos.length} photo${r.it.photos.length === 1 ? '' : 's'}</div>
-      ${r.errors.length ? `<ul class="issues">${r.errors.map((e) => `<li class="err">${esc(e)}</li>`).join('')}</ul>`
-        : r.warnings.length ? `<ul class="issues">${r.warnings.map((w) => `<li class="warn">${esc(w)}</li>`).join('')}</ul>` : ''}
-    </div>`;
-
-  const addRow = (box, r, selectable) => {
-    const el = document.createElement('div');
-    el.className = 'it' + (selectable ? ' sel' : ' blocked');
-    el.innerHTML = rowHtml(r, selectable);
-    if (selectable) {
-      el.onclick = (e) => {
-        const cb = el.querySelector('.pick');
-        if (e.target !== cb) cb.checked = !cb.checked;
-        cb.checked ? picked.add(r.it.id) : picked.delete(r.it.id);
-        update();
-      };
-    } else el.onclick = () => go('#/item/' + r.it.id);
+  const box = $('#xlist');
+  for (const r of rows) {
+    const ok = !r.errors.length;
+    const el = document.createElement('button');
+    el.className = 'xrow ' + (ok ? (picked.has(r.it.id) ? 'on' : 'off') : 'missing');
+    el.innerHTML = `<div class="xthumb"></div>
+      <div class="xtext"><span class="xt">${esc(r.it.title || r.it.sku)}</span>
+        ${ok ? '' : `<span class="xsub">${esc(r.it.sku)} · ${esc(r.errors.join(', '))}</span>`}</div>
+      <div class="xbox">${ok
+        ? '<img class="i-on" src="assets/check-on.svg" width="25" height="25" alt=""><img class="i-off" src="assets/check-off.svg" width="25.667" height="25.667" alt="">'
+        : '<img src="assets/missing.svg" width="29" height="29" alt="">'}</div>`;
+    el.onclick = () => {
+      if (!ok) return go('#/item/' + r.it.id);
+      picked.has(r.it.id) ? picked.delete(r.it.id) : picked.add(r.it.id);
+      el.classList.toggle('on', picked.has(r.it.id));
+      el.classList.toggle('off', !picked.has(r.it.id));
+      update();
+    };
     box.appendChild(el);
     if (r.it.photos[0]) db.getPhoto(r.it.photos[0]).then((b) => {
       if (!b) return;
       const img = document.createElement('img');
       img.src = objUrl(b);
-      el.querySelector('.noimg').replaceWith(img);
+      img.alt = '';
+      el.querySelector('.xthumb').appendChild(img);
     });
-  };
-  ready.forEach((r) => addRow($('#readyList'), r, true));
-  blocked.forEach((r) => addRow($('#blockedList'), r, false));
-  if (!ready.length) $('#readyList').innerHTML = '<div class="empty">No items are ready yet.</div>';
+  }
 
-  const d = dock('<button class="btn primary" id="build"></button>');
   const selected = () => ready.filter((r) => picked.has(r.it.id)).map((r) => r.it);
-
+  let bar;
   function update() {
     const sel = selected();
-    const photos = sel.reduce((n, i) => n + i.photos.length, 0);
-    $('#sum').textContent = `${sel.length} of ${ready.length} ready selected · ${photos} photo${photos === 1 ? "" : "s"}`;
-    $('#toggleAll').textContent = sel.length === ready.length ? 'Deselect all' : 'Select all';
-    $('#toggleAll').hidden = !ready.length;
-    $('#build', d).textContent = `Build CSV + ZIP (${sel.length})`;
-    $('#build', d).disabled = !sel.length;
+    if ($('#sum')) {
+      const photos = sel.reduce((n, i) => n + i.photos.length, 0);
+      const blocked = rows.length - ready.length;
+      $('#sum').textContent = `${sel.length} selected · ${photos} photo${photos === 1 ? '' : 's'}${blocked ? ` · ${blocked} missing info` : ''}`;
+      $('#toggleAll').textContent = sel.length === ready.length ? 'Deselect all' : 'Select all';
+    }
+    bar?.remove();
+    bar = exportBar(sel.length, build);
     $('#out').hidden = true; // selection changed, files need rebuilding
   }
-  $('#toggleAll').onclick = () => {
-    const all = selected().length === ready.length;
-    ready.forEach((r) => (all ? picked.delete(r.it.id) : picked.add(r.it.id)));
-    view.querySelectorAll('#readyList .pick').forEach((cb) => (cb.checked = !all));
+  $('#toggleAll')?.addEventListener('click', () => {
+    const allOn = selected().length === ready.length;
+    ready.forEach((r) => (allOn ? picked.delete(r.it.id) : picked.add(r.it.id)));
+    box.querySelectorAll('.xrow:not(.missing)').forEach((el) => { el.classList.toggle('on', !allOn); el.classList.toggle('off', allOn); });
     update();
-  };
+  });
   update();
 
-  $('#build', d).onclick = async () => {
+  async function build() {
     const items = selected();
-    const btn = $('#build', d);
-    btn.disabled = true;
-    btn.textContent = 'Building…';
+    const go_ = bar.querySelector('.xbar-go');
+    go_.disabled = true;
+    go_.firstChild.textContent = 'BUILDING';
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
       const csv = new File([buildCsv(items, settings)], `quick-listings-${stamp}.csv`, { type: 'text/csv' });
@@ -562,9 +576,9 @@ async function renderExport() {
     } catch (e) {
       toast('Export failed: ' + e.message);
     }
-    btn.disabled = false;
-    btn.textContent = `Rebuild (${items.length})`;
-  };
+    go_.disabled = false;
+    go_.firstChild.textContent = 'EXPORT';
+  }
 
   function showOutputs(csv, zip, items) {
     $('#out').hidden = false;
@@ -572,22 +586,22 @@ async function renderExport() {
     btns.innerHTML = '';
     const add = (label, fn, primary) => {
       const b = document.createElement('button');
-      b.className = 'btn' + (primary ? ' primary' : '');
+      b.className = 'sbtn' + (primary ? ' primary' : '');
       b.textContent = label;
       b.onclick = fn;
       btns.appendChild(b);
     };
     const canShare = navigator.canShare?.({ files: [csv, zip] });
     if (canShare) add('Share / Save both', () => navigator.share({ files: [csv, zip], title: 'Quick Listings export' }).catch(() => {}), true);
-    add('Download CSV', () => download(csv));
+    add('Download CSV', () => download(csv), !canShare);
     add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => download(zip));
-    $('#mark').textContent = `Mark these ${items.length} as exported`;
+    $('#mark').textContent = `Move these ${items.length} to Archive`;
     $('#mark').onclick = async () => {
       for (const it of items) { it.status = 'exported'; it.exportedAt = Date.now(); await db.putItem(it); }
-      toast(`Marked ${items.length} as exported`);
+      toast(`Moved ${items.length} to Archive`);
       go('#/');
     };
-    $('#out').scrollIntoView({ behavior: 'smooth' });
+    $('#out').scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
 }
 
@@ -629,7 +643,7 @@ async function renderSettings() {
       <p class="hint">${lists ? `${lists.categories.length} clothing categories and ${lists.sizes.length} sizes, updated ${new Date(lists.fetchedAt).toLocaleDateString()}.` : 'Not loaded yet.'}</p>
       <button class="btn block" id="refresh">Refresh from Crosslist</button></div>
     <div class="card"><h2>Storage</h2><p class="hint">${esc(est)}. Everything stays on this phone until you export.</p>
-      <button class="btn danger block" id="purge">Delete all exported items</button></div>`;
+      <button class="btn danger block" id="purge">Delete everything in Archive</button></div>`;
 
   const prev = () => ($('#skuPrev').textContent = settings.skuPrefix + String(settings.nextSku).padStart(settings.skuDigits, '0'));
   prev();
