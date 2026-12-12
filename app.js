@@ -538,7 +538,17 @@ async function renderItem(id) {
 
   const d = dock(`<button class="btn ibtn" id="saveHome" aria-label="Back to home">←</button><button class="btn primary" id="saveBtn">Save</button><button class="btn ibtn" id="plusNew" aria-label="New listing"><span class="plus"></span></button>`);
   $('#saveHome', d).onclick = async () => { gone = true; item.updatedAt = Date.now(); await db.putItem(item); toast(`Saved ${item.sku}`); go('#/'); };
-  $('#saveBtn', d).onclick = async () => { gone = true; item.updatedAt = Date.now(); await db.putItem(item); toast(`Saved ${item.sku}`); go('#/'); };
+  $('#saveBtn', d).onclick = async (e) => {
+    const btn = e.currentTarget;
+    item.updatedAt = Date.now();
+    await db.putItem(item);
+    refreshIssues();
+    btn.classList.remove('saved'); void btn.offsetWidth; btn.classList.add('saved');
+    btn.textContent = 'Saved';
+    clearTimeout(btn.t);
+    btn.t = setTimeout(() => { btn.classList.remove('saved'); btn.textContent = 'Save'; }, 1200);
+    navigator.vibrate?.(15);
+  };
   $('#plusNew', d).onclick = async () => { gone = true; await db.putItem(item); newListingCamera(); };
 }
 

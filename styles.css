@@ -207,3 +207,9 @@ textarea { min-height: 96px; resize: vertical; }
 .dock .btn.ibtn .plus::before { left: 11.5px; width: 3px; height: 26px; }
 .dock .btn.ibtn .plus::after { top: 11.5px; width: 26px; height: 3px; }
 .dock .btn.primary { flex: 1; }
+.dock .btn.primary.saved { animation: savepulse .6s ease-out; }
+@keyframes savepulse {
+  0% { background: var(--black); transform: scale(.96); }
+  40% { background: #c75a00; transform: scale(1.02); }
+  100% { background: var(--orange); transform: scale(1); }
+}
