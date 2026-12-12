@@ -177,3 +177,24 @@ textarea { min-height: 96px; resize: vertical; }
 .cam-shutter:active { background: #fff; transform: scale(.94); }
 .cam-btn { min-height: 52px; border: 0; background: var(--black); color: #fff; font: 18px var(--pixel); padding: 0 12px; }
 .cam-btn[data-a="next"] { background: var(--orange); }
+
+/* ---------- pressed / busy states ---------- */
+.xbar-go:active, .xbar.busy .xbar-go { background: #c75a00; }
+.xbar.off .xbar-go:active { background: var(--grey); }
+.xbar.long .xbar-go { font-size: 20px; gap: 12px; padding-left: 22px; }
+.hero button:active, .sbtn:active, .btn:active, .dock .btn:active { filter: brightness(.82); }
+
+/* ---------- select mode on home ---------- */
+.tabs { align-items: center; }
+.selbtn { margin-left: auto; border: 0; background: none; padding: 4px 0 0; line-height: 0; }
+.selbtn img { display: block; }
+.selbtn.on img { filter: brightness(0); }
+.tabs .act { color: var(--black); }
+.tabs .act#actDelete { color: var(--err); }
+.tile .tick { position: absolute; right: 0; top: 0; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
+  background: var(--mid); z-index: 1; }
+.tile .tick img { display: block; position: static; width: 25px; height: 25px; }
+.tile.picked .tick { background: var(--orange); }
+.tile.selectable .tile-img::after { content: ''; position: absolute; inset: 0; border: 4px solid transparent; }
+.tile.picked .tile-img::after { border-color: var(--orange); }
+.tile.selectable:not(.picked) .tile-img > img { opacity: .6; }
