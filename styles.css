@@ -202,3 +202,8 @@ textarea { min-height: 96px; resize: vertical; }
 #settingsBtn img { width: 26px; height: 26px; display: block; margin: auto; }
 .tabs .act { font-size: 21px; }
 .tabs:has(.act) { gap: 16px; }
+.dock .btn.ibtn { flex: 0 0 72px; font: 700 30px/1 var(--text); text-transform: none; }
+.dock .btn.ibtn .plus { width: 26px; height: 26px; }
+.dock .btn.ibtn .plus::before { left: 11.5px; width: 3px; height: 26px; }
+.dock .btn.ibtn .plus::after { top: 11.5px; width: 26px; height: 3px; }
+.dock .btn.primary { flex: 1; }

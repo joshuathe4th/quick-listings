@@ -165,14 +165,14 @@ async function renderList() {
       selecting = false; homePicked.clear(); render();
     };
   }
-  $('#new').onclick = () => newItem();
+  $('#new').onclick = () => newListingCamera();
   $('#shoot').onclick = async () => startShooting(await createItem());
 
   const box = $('#items');
   if (!shown.length && tab === 'todo') {
     box.innerHTML = `<button class="tile add" id="addNew"><div class="tile-img"><span class="plus grey"></span></div>
       <div class="tile-cap"><span>Add New</span><img src="assets/dot-add.svg" width="11" height="11" alt=""></div></button>`;
-    $('#addNew').onclick = () => newItem();
+    $('#addNew').onclick = () => newListingCamera();
   } else if (!shown.length) {
     box.innerHTML = '<p class="hint">Nothing archived yet. Exported items land here.</p>';
   }
@@ -232,7 +232,13 @@ async function newItem(from) {
 }
 
 // Opens the camera on an item. Each shot saves immediately; "Next item" makes a new one.
-async function startShooting(item, mode = 'shoot') {
+// New listing straight into camera mode. Exit with nothing taken drops the empty listing.
+async function newListingCamera() {
+  const item = await createItem();
+  startShooting(item, 'item', true);
+}
+
+async function startShooting(item, mode = 'shoot', fresh = false) {
   let current = item;
   const ok = await openCamera({
     mode,
@@ -252,7 +258,17 @@ async function startShooting(item, mode = 'shoot') {
       await db.putItem(current);
     },
     nextItem: async () => { current = await createItem(); },
-    onClose: () => {
+    onClose: async (reason) => {
+      if (fresh && reason === 'exit') {
+        const it = await db.getItem(current.id);
+        if (it && !it.photos.length && !it.title.trim()) {
+          await db.deleteItem(it.id);
+          const last = settings.skuPrefix + String(settings.nextSku - 1).padStart(settings.skuDigits, '0');
+          if (it.sku === last) { settings.nextSku -= 1; saveSettings(); } // give the unused SKU back
+          if (location.hash === '#/' || !location.hash) render(); else go('#/');
+          return;
+        }
+      }
       const target = '#/item/' + current.id;
       if (location.hash === target) render(); else go(target);
     },
@@ -520,9 +536,10 @@ async function renderItem(id) {
     go('#/');
   };
 
-  const d = dock(`<button class="btn" id="saveHome">Save</button><button class="btn primary" id="next">Next item →</button>`);
+  const d = dock(`<button class="btn ibtn" id="saveHome" aria-label="Back to home">←</button><button class="btn primary" id="saveBtn">Save</button><button class="btn ibtn" id="plusNew" aria-label="New listing"><span class="plus"></span></button>`);
   $('#saveHome', d).onclick = async () => { gone = true; item.updatedAt = Date.now(); await db.putItem(item); toast(`Saved ${item.sku}`); go('#/'); };
-  $('#next', d).onclick = async () => { gone = true; await db.putItem(item); startShooting(await createItem()); };
+  $('#saveBtn', d).onclick = async () => { gone = true; item.updatedAt = Date.now(); await db.putItem(item); toast(`Saved ${item.sku}`); go('#/'); };
+  $('#plusNew', d).onclick = async () => { gone = true; await db.putItem(item); newListingCamera(); };
 }
 
 function pickCategory(sex, onPick) {

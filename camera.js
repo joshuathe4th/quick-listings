@@ -37,13 +37,13 @@ export async function openCamera({ mode = 'shoot', getItem, saveShot, nextItem, 
     el.querySelector('.cam-count').textContent = `${it.photos.length} photo${it.photos.length === 1 ? '' : 's'}`;
   };
 
-  const close = async () => {
+  const close = async (reason = 'done') => {
     await queue;
     stream?.getTracks().forEach((t) => t.stop());
     thumbs.forEach((u) => URL.revokeObjectURL(u));
     document.body.style.overflow = '';
     el.remove();
-    onClose();
+    onClose(reason);
   };
 
   try {
@@ -86,12 +86,12 @@ export async function openCamera({ mode = 'shoot', getItem, saveShot, nextItem, 
   };
 
   el.querySelector('.cam-shutter').onclick = shoot;
-  el.querySelector('[data-a="done"]').onclick = close;
+  el.querySelector('[data-a="done"]').onclick = () => close('done');
   el.querySelector('[data-a="exit"]')?.addEventListener('click', async () => {
     await queue;
     if (taken && !confirm(`Discard the ${taken} photo${taken === 1 ? '' : 's'} you just took?`)) return;
     if (taken) await discardShots(taken);
-    await close();
+    await close('exit');
   });
   el.querySelector('[data-a="next"]')?.addEventListener('click', async () => {
     await queue;

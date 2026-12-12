@@ -1,6 +1,6 @@
 {
   "name": "Quick Listings",
-  "short_name": "Listings",
+  "short_name": "Quick Listings",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
