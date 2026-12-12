@@ -401,6 +401,15 @@ async function renderItem(id) {
     $('#issues').innerHTML = [...errors.map((e) => `<li class="err">${esc(e)}</li>`), ...warnings.map((w) => `<li class="warn">${esc(w)}</li>`)].join('')
       || '<li style="color:var(--ok)">Ready for Crosslist</li>';
     $('#descPrev').textContent = buildDescription(item, settings) || '(empty)';
+    // Red dot on every field that still blocks export
+    const FIELD = [[/SKU/, '#sku'], [/Title/, '#title'], [/price/i, '#price'], [/photo/i, '#photos'],
+      [/category/i, '#catBtn'], [/condition/i, '#condition'], [/Weight must/, '#weight'], [/Size/, '#sizeChips']];
+    const need = new Set(errors.flatMap((e) => FIELD.filter(([re]) => re.test(e)).map(([, sel]) => sel)));
+    for (const [, sel] of FIELD) {
+      const el = $(sel);
+      const lab = sel === '#photos' ? el?.closest('.card')?.querySelector('h2') : el?.closest('label.f')?.querySelector(':scope > span');
+      lab?.classList.toggle('need', need.has(sel));
+    }
   };
   refreshIssues();
 

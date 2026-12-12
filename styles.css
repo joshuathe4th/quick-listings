@@ -101,3 +101,4 @@ button.addph { border-style: dashed; font: inherit; color: var(--muted); font-we
 .cam-shutter:active { background: #fff; transform: scale(.94); }
 .cam-btn { min-height: 48px; border: 0; border-radius: 99px; background: rgba(255,255,255,.18); color: #fff; font-weight: 700; padding: 0 14px; }
 .cam-btn[data-a="next"] { background: var(--accent); }
+.need::after { content: ''; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--err); vertical-align: middle; }
