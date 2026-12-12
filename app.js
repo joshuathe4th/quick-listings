@@ -1,0 +1,545 @@
+import { db } from './db.js';
+import { makeZip } from './zip.js';
+import {
+  CONDITIONS, COLORS, MEASUREMENTS, relevantMeasurements, loadCachedLists, refreshLists,
+  photoName, buildCsv, buildDescription, checkItem, safeSku,
+} from './crosslist.js';
+
+// ---------- state ----------
+const SETTINGS_KEY = 'ql.settings.v1';
+const defaults = { skuPrefix: 'QL-', nextSku: 1, skuDigits: 4, weightUnit: 'Ounces', acceptOffers: '', defaultCondition: 'VeryGood', footer: '', listTab: 'todo' };
+let settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+let lists = loadCachedLists();
+let urls = [];
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function objUrl(blob) { const u = URL.createObjectURL(blob); urls.push(u); return u; }
+function freeUrls() { urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; }
+
+function nextSku() {
+  const sku = settings.skuPrefix + String(settings.nextSku).padStart(settings.skuDigits, '0');
+  settings.nextSku += 1;
+  saveSettings();
+  return sku;
+}
+
+function skuCounts(items) {
+  const m = new Map();
+  for (const it of items) {
+    const k = safeSku(it.sku).toLowerCase();
+    if (k) m.set(k, (m.get(k) || 0) + 1);
+  }
+  return m;
+}
+
+const catById = (id) => lists?.categories.find((c) => c.id === id);
+
+// ---------- routing ----------
+function go(hash) { location.hash = hash; }
+window.addEventListener('hashchange', render);
+$('#back').onclick = () => go('#/');
+$('#settingsBtn').onclick = () => go('#/settings');
+
+async function render() {
+  freeUrls();
+  const [, page, id] = location.hash.split('/');
+  $('#back').hidden = !page;
+  document.querySelector('.dock')?.remove();
+  if (page === 'item' && id) return renderItem(id);
+  if (page === 'export') return renderExport();
+  if (page === 'settings') return renderSettings();
+  return renderList();
+}
+
+function dock(html) {
+  const d = document.createElement('div');
+  d.className = 'dock';
+  d.innerHTML = `<div class="row">${html}</div>`;
+  document.body.appendChild(d);
+  return d;
+}
+
+// ---------- list ----------
+async function renderList() {
+  $('#heading').textContent = 'Quick Listings';
+  const all = (await db.allItems()).sort((a, b) => b.createdAt - a.createdAt);
+  const todo = all.filter((i) => i.status !== 'exported');
+  const done = all.filter((i) => i.status === 'exported');
+  const tab = settings.listTab === 'done' ? 'done' : 'todo';
+  const shown = tab === 'done' ? done : todo;
+  const counts = skuCounts(todo);
+
+  view.innerHTML = `
+    ${!lists ? `<div class="card"><b>Crosslist categories not loaded yet.</b> <span class="hint">Connect to the internet once and they'll load.</span></div>` : ''}
+    <div class="tabs">
+      <button data-tab="todo" class="${tab === 'todo' ? 'on' : ''}">To export (${todo.length})</button>
+      <button data-tab="done" class="${tab === 'done' ? 'on' : ''}">Exported (${done.length})</button>
+    </div>
+    <div class="list" id="items">${shown.length ? '' : `<div class="empty">${tab === 'todo' ? 'No items yet. Tap <b>New item</b> to start.' : 'Nothing exported yet.'}</div>`}</div>`;
+
+  view.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => { settings.listTab = b.dataset.tab; saveSettings(); render(); }));
+
+  const box = $('#items');
+  for (const it of shown) {
+    const { errors, warnings } = checkItem(it, { skuCounts: counts, lists, settings });
+    const pill = it.status === 'exported' ? '<span class="pill done">Exported</span>'
+      : errors.length ? `<span class="pill err">${errors.length} to fix</span>`
+      : warnings.length ? '<span class="pill warn">Ready*</span>' : '<span class="pill ok">Ready</span>';
+    const row = document.createElement('div');
+    row.className = 'it';
+    row.innerHTML = `<div class="noimg"></div><div class="meta"><div class="t">${esc(it.title || 'Untitled')}</div>
+      <div class="s">${esc(it.sku)}${it.price !== '' && it.price != null ? ' · $' + esc(it.price) : ''}</div></div>${pill}`;
+    row.onclick = () => go('#/item/' + it.id);
+    box.appendChild(row);
+    if (it.photos?.[0]) db.getPhoto(it.photos[0]).then((b) => {
+      if (!b) return;
+      const img = document.createElement('img');
+      img.src = objUrl(b);
+      row.firstChild.replaceWith(img);
+    });
+  }
+
+  const d = dock(`<button class="btn primary" id="new">＋ New item</button>
+    <button class="btn" id="exp" ${todo.length ? '' : 'disabled'}>Export (${todo.length})</button>`);
+  $('#new', d).onclick = () => newItem();
+  $('#exp', d).onclick = () => go('#/export');
+}
+
+async function newItem(from) {
+  const item = {
+    id: uid(), sku: nextSku(), title: '', price: '', sex: '', categoryId: '', sizeId: '', sizeLabel: '',
+    brand: '', condition: settings.defaultCondition, color: '', weight: '', m: {}, notes: '', internalNote: '',
+    photos: [], status: 'draft', createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  if (from) {
+    for (const k of ['title', 'price', 'sex', 'categoryId', 'sizeId', 'sizeLabel', 'brand', 'condition', 'color', 'weight', 'notes']) item[k] = from[k];
+    item.m = { ...from.m };
+  }
+  await db.putItem(item);
+  go('#/item/' + item.id);
+  if (from) toast(`Copied into ${item.sku}. Add photos and change what's different.`);
+}
+
+// ---------- photos ----------
+async function shrink(file) {
+  const max = 1600;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+  } catch {
+    // Fallback for browsers without createImageBitmap options
+    const img = new Image();
+    const u = URL.createObjectURL(file);
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = u; });
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(u);
+    return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+  }
+}
+
+// ---------- item editor ----------
+async function renderItem(id) {
+  let item = await db.getItem(id);
+  if (!item) return go('#/');
+  $('#heading').textContent = item.sku || 'Item';
+  let showAllM = false;
+
+  let gone = false;
+  const save = debounce(async () => { if (gone) return; item.updatedAt = Date.now(); await db.putItem(item); refreshIssues(); }, 300);
+
+  const sizeOptions = () => {
+    const cat = catById(item.categoryId);
+    if (!cat?.group || !lists) return null;
+    return lists.sizes.filter((s) => s.group === cat.group);
+  };
+
+  view.innerHTML = `
+    <div class="card"><h2>Photos</h2><div class="photos" id="photos"></div>
+      <p class="hint">First photo is the cover. Saved as ${esc(photoName(item.sku, 0))}, ${esc(photoName(item.sku, 1))}…</p></div>
+
+    <div class="card"><h2>Basics</h2>
+      <label class="f"><span>Title <b id="tlen"></b></span><input id="title" maxlength="255" autocomplete="off" value="${esc(item.title)}"></label>
+      <div class="grid2">
+        <label class="f"><span>SKU</span><input id="sku" autocomplete="off" autocapitalize="characters" value="${esc(item.sku)}"></label>
+        <label class="f"><span>Price ($)</span><input id="price" inputmode="decimal" value="${esc(item.price)}"></label>
+      </div>
+      <label class="f"><span>Sex</span><div class="seg" id="sex">
+        ${['M', 'F', 'U'].map((s) => `<button type="button" data-v="${s}" class="${item.sex === s ? 'on' : ''}">${s}</button>`).join('')}
+      </div></label>
+      <label class="f"><span>Category</span><button type="button" class="btn block" id="catBtn" style="justify-content:flex-start;font-weight:400"></button></label>
+      <div id="sizeWrap"></div>
+      <div class="grid2">
+        <label class="f"><span>Brand</span><input id="brand" autocomplete="off" value="${esc(item.brand)}"></label>
+        <label class="f"><span>Condition</span><select id="condition">
+          ${CONDITIONS.map(([v, l]) => `<option value="${v}" ${item.condition === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select></label>
+      </div>
+      <div class="grid2">
+        <label class="f"><span>Color</span><select id="color"><option value="">—</option>
+          ${COLORS.map((c) => `<option ${item.color === c ? 'selected' : ''}>${c}</option>`).join('')}
+        </select></label>
+        <label class="f"><span>Weight (${settings.weightUnit === 'Grams' ? 'g' : 'oz'}, whole number)</span><input id="weight" inputmode="numeric" value="${esc(item.weight)}"></label>
+      </div>
+    </div>
+
+    <div class="card"><h2>Measurements (inches, flat)</h2><div class="grid2" id="meas"></div>
+      <button type="button" class="link" id="allM"></button></div>
+
+    <div class="card"><h2>Description</h2>
+      <label class="f"><span>Notes (shown to buyers)</span><textarea id="notes">${esc(item.notes)}</textarea></label>
+      <details><summary class="hint">Preview full description</summary><pre class="hint" id="descPrev" style="white-space:pre-wrap"></pre></details>
+      <label class="f" style="margin-top:10px"><span>Internal note (private, not published)</span><input id="internalNote" value="${esc(item.internalNote)}"></label>
+    </div>
+
+    <div class="card" id="issuesCard"><h2>Before export</h2><ul class="issues" id="issues"></ul></div>
+
+    <div class="card"><div class="row">
+      <button class="btn" id="markToggle">${item.status === 'exported' ? 'Move back to “To export”' : 'Mark as exported'}</button>
+      <button class="btn danger" id="del">Delete item</button></div></div>`;
+
+  const root = view.firstElementChild;
+
+  // text inputs
+  for (const key of ['title', 'sku', 'price', 'brand', 'weight', 'notes', 'internalNote']) {
+    $('#' + key).addEventListener('input', (e) => {
+      item[key] = e.target.value;
+      if (key === 'sku') $('#heading').textContent = item.sku;
+      if (key === 'title') updateTitleLen();
+      save();
+    });
+  }
+  for (const key of ['condition', 'color']) $('#' + key).addEventListener('change', (e) => { item[key] = e.target.value; save(); });
+
+  const updateTitleLen = () => {
+    const n = item.title.trim().length;
+    $('#tlen').textContent = `${n}/80`;
+    $('#tlen').style.color = n > 80 ? 'var(--warn)' : '';
+  };
+  updateTitleLen();
+
+  // sex
+  view.querySelectorAll('#sex button').forEach((b) => (b.onclick = () => {
+    item.sex = item.sex === b.dataset.v ? '' : b.dataset.v;
+    view.querySelectorAll('#sex button').forEach((x) => x.classList.toggle('on', x.dataset.v === item.sex));
+    save();
+  }));
+
+  // category + size
+  const drawCat = () => {
+    const cat = catById(item.categoryId);
+    $('#catBtn').textContent = cat ? cat.label.split(' > ').slice(-2).join(' › ') : 'Choose category…';
+    const opts = sizeOptions();
+    const wrap = $('#sizeWrap');
+    if (!opts) { wrap.innerHTML = ''; return; }
+    const subs = [...new Set(opts.map((s) => s.sub))];
+    wrap.innerHTML = `<label class="f"><span>Size (${esc(cat.group)})</span><select id="size"><option value="">—</option>
+      ${subs.map((sub) => `<optgroup label="${esc(sub || 'Sizes')}">${opts.filter((s) => s.sub === sub)
+        .map((s) => `<option value="${s.id}" ${item.sizeId === s.id ? 'selected' : ''}>${esc(s.us)}${s.uk && s.uk !== s.us ? ' (UK ' + esc(s.uk) + ')' : ''}</option>`).join('')}</optgroup>`).join('')}
+    </select></label>`;
+    $('#size').onchange = (e) => {
+      const s = opts.find((o) => o.id === e.target.value);
+      item.sizeId = s?.id || '';
+      item.sizeLabel = s ? (s.sub && s.sub !== 'Regular' ? `${s.us} ${s.sub}` : s.us) : '';
+      save();
+    };
+  };
+  $('#catBtn').onclick = () => pickCategory(item.sex, (cat) => {
+    item.categoryId = cat.id;
+    const fit = sizeOptions()?.some((s) => s.id === item.sizeId);
+    if (!fit) { item.sizeId = ''; item.sizeLabel = ''; }
+    if (!item.sex && cat.sex !== 'K') item.sex = cat.sex;
+    view.querySelectorAll('#sex button').forEach((x) => x.classList.toggle('on', x.dataset.v === item.sex));
+    drawCat(); drawMeas(); save();
+  });
+  drawCat();
+
+  // measurements
+  const drawMeas = () => {
+    const rel = relevantMeasurements(catById(item.categoryId));
+    const show = MEASUREMENTS.filter(([k]) => showAllM || rel.includes(k) || (item.m[k] ?? '') !== '');
+    $('#meas').innerHTML = show.map(([k, l]) =>
+      `<label class="f"><span>${l}</span><input data-k="${k}" inputmode="decimal" value="${esc(item.m[k] ?? '')}"></label>`).join('')
+      || '<p class="hint">No measurements needed for this category.</p>';
+    $('#meas').querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => {
+      const v = inp.value.trim();
+      if (v === '') delete item.m[inp.dataset.k]; else item.m[inp.dataset.k] = v;
+      save();
+    }));
+    const hidden = MEASUREMENTS.length - show.length;
+    $('#allM').textContent = showAllM ? 'Show fewer' : hidden ? `Show all measurements (+${hidden})` : '';
+  };
+  $('#allM').onclick = () => { showAllM = !showAllM; drawMeas(); };
+  drawMeas();
+
+  // photos
+  const drawPhotos = async () => {
+    const box = $('#photos');
+    box.innerHTML = '';
+    for (let i = 0; i < item.photos.length; i++) {
+      const pid = item.photos[i];
+      const blob = await db.getPhoto(pid);
+      const d = document.createElement('div');
+      d.className = 'ph';
+      d.innerHTML = `${blob ? `<img src="${objUrl(blob)}" alt="">` : ''}<span class="n">${i + 1}</span>
+        <div class="tools"><button data-a="l" aria-label="Move left">◀</button><button data-a="x" aria-label="Remove">✕</button><button data-a="r" aria-label="Move right">▶</button></div>`;
+      d.querySelector('.tools').onclick = async (e) => {
+        const a = e.target.dataset.a;
+        if (!a) return;
+        if (a === 'x') {
+          if (!confirm('Remove this photo?')) return;
+          item.photos.splice(i, 1);
+          await db.deletePhoto(pid);
+        } else {
+          const j = a === 'l' ? i - 1 : i + 1;
+          if (j < 0 || j >= item.photos.length) return;
+          [item.photos[i], item.photos[j]] = [item.photos[j], item.photos[i]];
+        }
+        await db.putItem(item);
+        drawPhotos(); refreshIssues();
+      };
+      box.appendChild(d);
+    }
+    box.insertAdjacentHTML('beforeend', `
+      <label class="addph"><b>📷</b>Camera<input type="file" accept="image/*" capture="environment" id="cam"></label>
+      <label class="addph"><b>🖼</b>Library<input type="file" accept="image/*" multiple id="lib"></label>`);
+    const onFiles = async (e) => {
+      const files = [...e.target.files];
+      if (!files.length) return;
+      toast(`Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`);
+      for (const f of files) {
+        const blob = await shrink(f);
+        const pid = uid();
+        await db.putPhoto(pid, blob);
+        item.photos.push(pid);
+      }
+      await db.putItem(item);
+      drawPhotos(); refreshIssues();
+    };
+    $('#cam').onchange = onFiles;
+    $('#lib').onchange = onFiles;
+  };
+  drawPhotos();
+
+  // issues
+  const refreshIssues = async () => {
+    if (!root.isConnected) return;
+    const all = (await db.allItems()).filter((i) => i.status !== 'exported' || i.id === item.id);
+    const { errors, warnings } = checkItem(item, { skuCounts: skuCounts(all), lists, settings });
+    $('#issues').innerHTML = [...errors.map((e) => `<li class="err">${esc(e)}</li>`), ...warnings.map((w) => `<li class="warn">${esc(w)}</li>`)].join('')
+      || '<li style="color:var(--ok)">Ready for Crosslist</li>';
+    $('#descPrev').textContent = buildDescription(item, settings) || '(empty)';
+  };
+  refreshIssues();
+
+  $('#markToggle').onclick = async () => {
+    item.status = item.status === 'exported' ? 'draft' : 'exported';
+    await db.putItem(item);
+    go('#/');
+  };
+  $('#del').onclick = async () => {
+    if (!confirm(`Delete ${item.sku} and its photos? This can't be undone.`)) return;
+    gone = true;
+    for (const p of item.photos) await db.deletePhoto(p);
+    await db.deleteItem(item.id);
+    go('#/');
+  };
+
+  const d = dock(`<button class="btn" id="copy">⧉ Copy to new</button><button class="btn primary" id="next">＋ Next item</button>`);
+  $('#copy', d).onclick = async () => { await db.putItem(item); newItem(item); };
+  $('#next', d).onclick = async () => { await db.putItem(item); newItem(); };
+}
+
+function pickCategory(sex, onPick) {
+  if (!lists) { toast('Categories not loaded. Check your connection, then open Settings › Refresh.'); return; }
+  const el = document.createElement('div');
+  el.className = 'picker';
+  let filterSex = sex === 'M' || sex === 'F' ? sex : '';
+  el.innerHTML = `<div class="top"><input id="q" placeholder="Search, e.g. flannel, jeans, hoodie" autocomplete="off">
+    <button class="btn" id="close">Close</button></div>
+    <div style="padding:8px 12px 0"><div class="seg" id="fs">
+      <button data-v="">All</button><button data-v="M">Men</button><button data-v="F">Women</button><button data-v="K">Kids</button></div></div>
+    <div class="opts" id="opts"></div>`;
+  document.body.appendChild(el);
+  const draw = () => {
+    const words = $('#q', el).value.toLowerCase().split(/\s+/).filter(Boolean);
+    const res = lists.categories.filter((c) => (!filterSex || c.sex === filterSex) && words.every((w) => c.label.toLowerCase().includes(w))).slice(0, 80);
+    el.querySelectorAll('#fs button').forEach((b) => b.classList.toggle('on', b.dataset.v === filterSex));
+    $('#opts', el).innerHTML = res.map((c) => {
+      const p = c.label.split(' > ');
+      return `<button class="opt" data-id="${c.id}">${esc(p.at(-1))}<small>${esc(p.slice(0, -1).join(' › '))}</small></button>`;
+    }).join('') || '<div class="empty">No match</div>';
+  };
+  el.querySelectorAll('#fs button').forEach((b) => (b.onclick = () => { filterSex = b.dataset.v; draw(); }));
+  $('#q', el).oninput = draw;
+  $('#close', el).onclick = () => el.remove();
+  $('#opts', el).onclick = (e) => {
+    const b = e.target.closest('.opt');
+    if (!b) return;
+    onPick(catById(b.dataset.id));
+    el.remove();
+  };
+  draw();
+  setTimeout(() => $('#q', el).focus(), 50);
+}
+
+// ---------- export ----------
+async function renderExport() {
+  $('#heading').textContent = 'Export to Crosslist';
+  const items = (await db.allItems()).filter((i) => i.status !== 'exported').sort((a, b) => a.createdAt - b.createdAt);
+  const counts = skuCounts(items);
+  const checked = items.map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
+  const bad = checked.filter((c) => c.errors.length);
+  const warn = checked.filter((c) => !c.errors.length && c.warnings.length);
+  const photoCount = items.reduce((s, i) => s + i.photos.length, 0);
+
+  view.innerHTML = `
+    <div class="card"><h2>${items.length} items · ${photoCount} photos</h2>
+      ${bad.length ? `<p><span class="pill err">${bad.length} need fixing</span> Crosslist rejects the whole file if any row has an error.</p>` : '<p><span class="pill ok">All set</span> Every item passes Crosslist’s checks.</p>'}
+      <div class="list">${[...bad, ...warn].map((c) => `<div class="it" data-id="${c.it.id}"><div class="meta">
+        <div class="t">${esc(c.it.sku)} · ${esc(c.it.title || 'Untitled')}</div>
+        <ul class="issues">${c.errors.map((e) => `<li class="err">${esc(e)}</li>`).join('')}${c.warnings.map((w) => `<li class="warn">${esc(w)}</li>`).join('')}</ul>
+      </div></div>`).join('')}</div>
+    </div>
+    <div class="card" id="out" hidden><h2>Files</h2>
+      <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map (columns should match by name).</p>
+      <div class="row" style="flex-wrap:wrap" id="outBtns"></div>
+      <p style="margin-top:12px"><button class="btn block" id="mark">Mark these ${items.length} as exported</button></p>
+    </div>`;
+  view.querySelectorAll('.it[data-id]').forEach((r) => (r.onclick = () => go('#/item/' + r.dataset.id)));
+
+  const d = dock(`<button class="btn primary" id="build" ${bad.length || !items.length ? 'disabled' : ''}>Build CSV + photos ZIP</button>`);
+  $('#build', d).onclick = async () => {
+    $('#build', d).disabled = true;
+    $('#build', d).textContent = 'Building…';
+    try {
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+      const csv = new File([buildCsv(items, settings)], `quick-listings-${stamp}.csv`, { type: 'text/csv' });
+      const files = [];
+      for (const it of items) {
+        for (let i = 0; i < it.photos.length; i++) {
+          const blob = await db.getPhoto(it.photos[i]);
+          if (blob) files.push({ name: photoName(it.sku, i), data: blob });
+        }
+      }
+      const zip = new File([await makeZip(files)], `quick-listings-photos-${stamp}.zip`, { type: 'application/zip' });
+      showOutputs(csv, zip);
+      $('#build', d).textContent = 'Rebuild';
+    } catch (e) {
+      toast('Export failed: ' + e.message);
+      $('#build', d).textContent = 'Build CSV + photos ZIP';
+    }
+    $('#build', d).disabled = false;
+  };
+
+  function showOutputs(csv, zip) {
+    $('#out').hidden = false;
+    const btns = $('#outBtns');
+    btns.innerHTML = '';
+    const add = (label, fn, primary) => {
+      const b = document.createElement('button');
+      b.className = 'btn' + (primary ? ' primary' : '');
+      b.textContent = label;
+      b.onclick = fn;
+      btns.appendChild(b);
+    };
+    const canShare = navigator.canShare?.({ files: [csv, zip] });
+    if (canShare) add('Share / Save both', () => navigator.share({ files: [csv, zip], title: 'Quick Listings export' }).catch(() => {}), true);
+    add(`Download CSV`, () => download(csv));
+    add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => download(zip));
+    $('#mark').onclick = async () => {
+      for (const it of items) { it.status = 'exported'; it.exportedAt = Date.now(); await db.putItem(it); }
+      toast(`Marked ${items.length} as exported`);
+      go('#/');
+    };
+  }
+}
+
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+// ---------- settings ----------
+async function renderSettings() {
+  $('#heading').textContent = 'Settings';
+  let est = '';
+  try { const e = await navigator.storage?.estimate(); if (e) est = `${(e.usage / 1048576).toFixed(1)} MB used on this phone`; } catch {}
+  view.innerHTML = `
+    <div class="card"><h2>SKUs</h2>
+      <div class="grid2">
+        <label class="f"><span>Prefix</span><input id="skuPrefix" value="${esc(settings.skuPrefix)}" autocapitalize="characters"></label>
+        <label class="f"><span>Next number</span><input id="nextSku" inputmode="numeric" value="${settings.nextSku}"></label>
+      </div>
+      <p class="hint">Next new item: <b id="skuPrev"></b></p></div>
+    <div class="card"><h2>Defaults</h2>
+      <div class="grid2">
+        <label class="f"><span>Weight unit</span><select id="weightUnit">
+          <option ${settings.weightUnit === 'Ounces' ? 'selected' : ''}>Ounces</option><option ${settings.weightUnit === 'Grams' ? 'selected' : ''}>Grams</option></select></label>
+        <label class="f"><span>Condition for new items</span><select id="defaultCondition">
+          ${CONDITIONS.map(([v, l]) => `<option value="${v}" ${settings.defaultCondition === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="f"><span>Accept offers</span><select id="acceptOffers">
+        <option value="" ${!settings.acceptOffers ? 'selected' : ''}>Use Crosslist setting</option>
+        <option value="yes" ${settings.acceptOffers === 'yes' ? 'selected' : ''}>Yes</option>
+        <option value="no" ${settings.acceptOffers === 'no' ? 'selected' : ''}>No</option></select></label>
+      <label class="f"><span>Text added to every description (shipping, returns…)</span><textarea id="footer">${esc(settings.footer)}</textarea></label>
+    </div>
+    <div class="card"><h2>Crosslist lists</h2>
+      <p class="hint">${lists ? `${lists.categories.length} clothing categories and ${lists.sizes.length} sizes, updated ${new Date(lists.fetchedAt).toLocaleDateString()}.` : 'Not loaded yet.'}</p>
+      <button class="btn block" id="refresh">Refresh from Crosslist</button></div>
+    <div class="card"><h2>Storage</h2><p class="hint">${esc(est)}. Everything stays on this phone until you export.</p>
+      <button class="btn danger block" id="purge">Delete all exported items</button></div>`;
+
+  const prev = () => ($('#skuPrev').textContent = settings.skuPrefix + String(settings.nextSku).padStart(settings.skuDigits, '0'));
+  prev();
+  $('#skuPrefix').oninput = (e) => { settings.skuPrefix = e.target.value; saveSettings(); prev(); };
+  $('#nextSku').oninput = (e) => { const n = parseInt(e.target.value, 10); if (n > 0) { settings.nextSku = n; saveSettings(); prev(); } };
+  for (const k of ['weightUnit', 'defaultCondition', 'acceptOffers']) $('#' + k).onchange = (e) => { settings[k] = e.target.value; saveSettings(); };
+  $('#footer').oninput = (e) => { settings.footer = e.target.value; saveSettings(); };
+  $('#refresh').onclick = async () => {
+    try { lists = await refreshLists(); toast('Crosslist lists updated'); render(); } catch (e) { toast('Could not load: ' + e.message); }
+  };
+  $('#purge').onclick = async () => {
+    const done = (await db.allItems()).filter((i) => i.status === 'exported');
+    if (!done.length) return toast('No exported items');
+    if (!confirm(`Delete ${done.length} exported items and their photos from this phone? This can't be undone.`)) return;
+    for (const it of done) { for (const p of it.photos) await db.deletePhoto(p); await db.deleteItem(it.id); }
+    toast(`Deleted ${done.length} items`);
+    render();
+  };
+}
+
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+// ---------- boot ----------
+render();
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+const stale = !lists || Date.now() - new Date(lists.fetchedAt).getTime() > 7 * 864e5;
+if (stale && navigator.onLine) refreshLists().then((l) => { const first = !lists; lists = l; if (first) render(); }).catch(() => {});
