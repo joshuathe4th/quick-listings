@@ -167,8 +167,15 @@ textarea { min-height: 96px; resize: vertical; }
 .cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .cam-flash.go { animation: camflash .25s ease-out; }
 @keyframes camflash { from { opacity: .7; } to { opacity: 0; } }
-.cam-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center;
-  padding: calc(var(--safe-t) + 12px) 16px 12px; background: linear-gradient(rgba(0,0,0,.6), transparent); font: 20px var(--pixel); }
+.cam-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 12px; z-index: 2;
+  padding: calc(var(--safe-t) + 10px) 12px 10px 16px; background: rgba(0,0,0,.55); cursor: text; }
+.cam-title { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; background: transparent; color: #fff;
+  font: 700 20px var(--bold); outline: none; }
+.cam-title::placeholder { color: rgba(255,255,255,.6); }
+.cam-title:focus { outline: none; border-bottom: 2px solid var(--orange); }
+.cam-meta { flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+.cam-sku { font: 18px var(--pixel); }
+.cam-count { font: 700 12px var(--bold); color: rgba(255,255,255,.75); }
 .cam-strip { position: absolute; left: 0; right: 0; bottom: calc(128px + var(--safe-b)); display: flex; gap: 6px; padding: 0 10px; overflow-x: auto; }
 .cam-strip img { width: 56px; height: 56px; object-fit: cover; border: 2px solid #fff; flex: none; }
 .cam-bottom { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;

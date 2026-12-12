@@ -257,6 +257,13 @@ async function startShooting(item, mode = 'shoot', fresh = false) {
       current.updatedAt = Date.now();
       await db.putItem(current);
     },
+    saveTitle: async (title) => {
+      current = (await db.getItem(current.id)) || current;
+      if ((current.title || '') === title) return;
+      current.title = title;
+      current.updatedAt = Date.now();
+      await db.putItem(current);
+    },
     nextItem: async () => { current = await createItem(); },
     onClose: async (reason) => {
       if (fresh && reason === 'exit') {

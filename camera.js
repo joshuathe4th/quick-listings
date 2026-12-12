@@ -5,13 +5,14 @@ const MAX_EDGE = 1600;
 
 // mode 'shoot': Done / Next item (keeps going across items).
 // mode 'item': Exit (discards this session's shots) / Done (keeps them), for one listing.
-export async function openCamera({ mode = 'shoot', getItem, saveShot, nextItem, discardShots, onClose, toast }) {
+export async function openCamera({ mode = 'shoot', getItem, saveShot, saveTitle, nextItem, discardShots, onClose, toast }) {
   const el = document.createElement('div');
   el.className = 'cam';
   el.innerHTML = `
     <video playsinline muted autoplay></video>
     <div class="cam-flash"></div>
-    <div class="cam-top"><b class="cam-sku"></b><span class="cam-count"></span></div>
+    <label class="cam-top"><input class="cam-title" placeholder="Title" autocomplete="off" enterkeyhint="done" maxlength="255">
+      <span class="cam-meta"><b class="cam-sku"></b><span class="cam-count"></span></span></label>
     <div class="cam-strip"></div>
     <div class="cam-bottom">${mode === 'item' ? `
       <button class="cam-btn" data-a="exit">Exit</button>
@@ -31,13 +32,28 @@ export async function openCamera({ mode = 'shoot', getItem, saveShot, nextItem, 
   let thumbs = [];
   let taken = 0;
 
+  const titleIn = el.querySelector('.cam-title');
+  let titleTimer;
+  // Title saves go through the same queue as photos so they never overwrite each other.
+  const flushTitle = async () => {
+    clearTimeout(titleTimer);
+    const v = titleIn.value;
+    queue = queue.then(() => saveTitle?.(v)).catch(() => {});
+    await queue;
+  };
+  titleIn.addEventListener('input', () => { clearTimeout(titleTimer); titleTimer = setTimeout(flushTitle, 400); });
+  titleIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') titleIn.blur(); });
+  titleIn.addEventListener('blur', flushTitle);
+
   const label = () => {
     const it = getItem();
+    if (document.activeElement !== titleIn) titleIn.value = it.title || '';
     el.querySelector('.cam-sku').textContent = it.sku;
     el.querySelector('.cam-count').textContent = `${it.photos.length} photo${it.photos.length === 1 ? '' : 's'}`;
   };
 
   const close = async (reason = 'done') => {
+    await flushTitle();
     await queue;
     stream?.getTracks().forEach((t) => t.stop());
     thumbs.forEach((u) => URL.revokeObjectURL(u));
@@ -96,6 +112,8 @@ export async function openCamera({ mode = 'shoot', getItem, saveShot, nextItem, 
   el.querySelector('[data-a="next"]')?.addEventListener('click', async () => {
     await queue;
     if (!getItem().photos.length) { toast('Take a photo of this item first'); return; }
+    await flushTitle();
+    titleIn.blur();
     await nextItem();
     thumbs.forEach((u) => URL.revokeObjectURL(u));
     thumbs = [];
