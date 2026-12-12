@@ -511,8 +511,8 @@ async function renderItem(id) {
     go('#/');
   };
 
-  const d = dock(`<button class="btn" id="copy">Copy</button><button class="btn primary" id="next">Next item →</button>`);
-  $('#copy', d).onclick = async () => { await db.putItem(item); newItem(item); };
+  const d = dock(`<button class="btn" id="saveHome">Save</button><button class="btn primary" id="next">Next item →</button>`);
+  $('#saveHome', d).onclick = async () => { gone = true; item.updatedAt = Date.now(); await db.putItem(item); toast(`Saved ${item.sku}`); go('#/'); };
   $('#next', d).onclick = async () => { gone = true; await db.putItem(item); startShooting(await createItem()); };
 }
 
