@@ -1,8 +1,9 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = 'ql-v15';
+const VERSION = 'ql-v16';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'db.js', 'zip.js', 'crosslist.js', 'camera.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'assets/logo.svg', 'assets/camera.svg', 'assets/check-on.svg', 'assets/check-off.svg', 'assets/missing.svg',
-  'assets/dot-ready.svg', 'assets/dot-missing.svg', 'assets/dot-add.svg', 'assets/select.svg', 'assets/settings.svg', 'assets/tiny5.woff2', 'assets/archivo-700.woff2'];
+  'assets/dot-ready.svg', 'assets/dot-missing.svg', 'assets/dot-add.svg', 'assets/select.svg', 'assets/tiny5.woff2', 'assets/archivo-700.woff2',
+  'assets/poppins-400.woff2', ...['items', 'export', 'camera', 'search', 'settings'].flatMap((n) => [`assets/nav-${n}.svg`, `assets/nav-${n}-on.svg`])];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

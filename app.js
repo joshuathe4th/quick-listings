@@ -67,39 +67,37 @@ const catById = (id) => lists?.categories.find((c) => c.id === id);
 // ---------- routing ----------
 function go(hash) { location.hash = hash; }
 window.addEventListener('hashchange', render);
-$('#back').onclick = () => go('#/');
-$('#settingsBtn').onclick = () => go('#/settings');
+$('#back').onclick = () => go(backTo);
+
+let backTo = '#/';     // last page that wasn't an item; the back arrow returns there
+let flushItem = null;  // saves the open item's latest edits; set while an item is open
+async function leaveItem() { const f = flushItem; flushItem = null; await f?.(); }
+
+$('#nav').onclick = async (e) => {
+  const page = e.target.closest('button')?.dataset.page;
+  if (page === undefined) return;
+  if (page === 'item') { await leaveItem(); return newListingCamera(); }
+  if (page === 'export' && selecting && settings.listTab !== 'done' && homePicked.size) pendingExport = [...homePicked];
+  go('#/' + page);
+};
 
 async function render() {
+  await leaveItem();
   freeUrls();
-  const [, page, id] = location.hash.split('/');
-  $('#back').hidden = !page;
+  const [, page = '', id] = location.hash.split('/');
+  if (page !== 'item') backTo = '#/' + page;
+  $('#back').hidden = page !== 'item';
+  document.querySelectorAll('#nav button').forEach((b) => {
+    if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   $('#heading').hidden = !page;
   view.classList.remove('flush');
-  document.querySelector('.dock')?.remove();
   if (page) { selecting = false; homePicked.clear(); }
   if (page === 'item' && id) return renderItem(id);
   if (page === 'export') return renderExport();
+  if (page === 'search') return renderSearch();
   if (page === 'settings') return renderSettings();
   return renderList();
-}
-
-// Orange EXPORT bar with the count box, as in the design.
-function exportBar(count, onClick, label = 'EXPORT') {
-  const d = document.createElement('div');
-  d.className = 'dock xbar' + (count ? '' : ' off') + (label.length > 8 ? ' long' : '');
-  d.innerHTML = `<button class="xbar-go" ${count ? '' : 'disabled'}><span>${label}</span><span>→</span></button><div class="xbar-n">(${count})</div>`;
-  d.querySelector('.xbar-go').onclick = onClick;
-  document.body.appendChild(d);
-  return d;
-}
-
-function dock(html) {
-  const d = document.createElement('div');
-  d.className = 'dock';
-  d.innerHTML = `<div class="row">${html}</div>`;
-  document.body.appendChild(d);
-  return d;
 }
 
 // ---------- list ----------
@@ -115,7 +113,6 @@ async function renderList() {
   const tab = settings.listTab === 'done' ? 'done' : 'todo';
   const shown = tab === 'done' ? done : todo;
   const counts = skuCounts(todo);
-  const readyCount = todo.filter((it) => !checkItem(it, { skuCounts: counts, lists, settings }).errors.length).length;
 
   view.innerHTML = `
     <div class="hero">
@@ -177,19 +174,7 @@ async function renderList() {
     box.innerHTML = '<p class="hint">Nothing archived yet. Exported items land here.</p>';
   }
   for (const it of shown) {
-    const { errors } = checkItem(it, { skuCounts: counts, lists, settings });
-    const ready = !errors.length;
-    const cap = esc(it.title?.trim() || it.sku);
-    const dot = it.status === 'exported' ? '' : ready
-      ? '<img src="assets/dot-ready.svg" width="11.0307" height="10.8815" alt="">'
-      : '<img src="assets/dot-missing.svg" width="10.9694" height="10.8815" alt="">';
-    const el = document.createElement('button');
-    el.className = 'tile';
-    el.innerHTML = `<div class="tile-img"><span class="tile-sku">${esc(it.sku)}</span></div>
-      <div class="tile-cap"><span>${cap}</span>${dot}</div>`;
-    el.title = it.status === 'exported' ? 'Exported' : ready ? 'Ready to export' : 'Missing info';
-    el.dataset.id = it.id;
-    el.dataset.ready = ready ? '1' : '';
+    const el = itemTile(it, counts);
     if (selecting) {
       el.classList.add('selectable');
       el.classList.toggle('picked', homePicked.has(it.id));
@@ -197,32 +182,56 @@ async function renderList() {
       el.onclick = () => {
         homePicked.has(it.id) ? homePicked.delete(it.id) : homePicked.add(it.id);
         el.classList.toggle('picked', homePicked.has(it.id));
-        drawBar();
       };
-    } else el.onclick = () => go('#/item/' + it.id);
+    }
     box.appendChild(el);
-    if (it.photos?.[0]) db.getPhoto(it.photos[0]).then((b) => {
-      if (!b) return;
-      const img = document.createElement('img');
-      img.src = objUrl(b);
-      img.alt = '';
-      el.querySelector('.tile-img').prepend(img);
-    });
   }
+}
 
-  let bar;
-  function drawBar() {
-    bar?.remove();
-    if (!selecting) { bar = exportBar(readyCount, () => go('#/export')); return; }
-    const sel = pickedItems();
-    const allReady = tab === 'todo' && sel.length && sel.every((it) => !checkItem(it, { skuCounts: counts, lists, settings }).errors.length);
-    bar = exportBar(allReady ? sel.length : 0, () => {
-      pendingExport = sel.map((i) => i.id);
-      selecting = false; homePicked.clear();
-      go('#/export');
-    }, 'EXPORT SELECTED');
-  }
-  drawBar();
+// One item as a photo tile; tapping it opens the item.
+function itemTile(it, counts) {
+  const ready = !checkItem(it, { skuCounts: counts, lists, settings }).errors.length;
+  const cap = esc(it.title?.trim() || it.sku);
+  const dot = it.status === 'exported' ? '' : ready
+    ? '<img src="assets/dot-ready.svg" width="11.0307" height="10.8815" alt="">'
+    : '<img src="assets/dot-missing.svg" width="10.9694" height="10.8815" alt="">';
+  const el = document.createElement('button');
+  el.className = 'tile';
+  el.innerHTML = `<div class="tile-img"><span class="tile-sku">${esc(it.sku)}</span></div>
+    <div class="tile-cap"><span>${cap}</span>${dot}</div>`;
+  el.title = it.status === 'exported' ? 'Exported' : ready ? 'Ready to export' : 'Missing info';
+  el.onclick = () => go('#/item/' + it.id);
+  if (it.photos?.[0]) db.getPhoto(it.photos[0]).then((b) => {
+    if (!b) return;
+    const img = document.createElement('img');
+    img.src = objUrl(b);
+    img.alt = '';
+    el.querySelector('.tile-img').prepend(img);
+  });
+  return el;
+}
+
+// ---------- search ----------
+let query = '';
+
+async function renderSearch() {
+  $('#heading').textContent = 'Search';
+  const all = (await db.allItems()).sort((a, b) => b.createdAt - a.createdAt);
+  const counts = skuCounts(all.filter((i) => i.status !== 'exported'));
+  const text = new Map(all.map((it) => [it.id, [it.title, it.sku, it.brand, it.color, it.sizeLabel, it.notes, it.internalNote,
+    catById(it.categoryId)?.label].join(' ').toLowerCase()]));
+  view.innerHTML = `<input id="q" type="search" placeholder="Title, SKU, brand, notes…" aria-label="Search items" autocomplete="off" enterkeyhint="search" value="${esc(query)}">
+    <p class="hint" id="found" role="status"></p><div class="tiles" id="items"></div>`;
+  const draw = () => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const res = words.length ? all.filter((it) => words.every((w) => text.get(it.id).includes(w))) : [];
+    $('#found').textContent = !words.length ? 'Searches Items and Archive.' : res.length ? `${res.length} found` : 'No match';
+    freeUrls();
+    $('#items').replaceChildren(...res.map((it) => itemTile(it, counts)));
+  };
+  $('#q').oninput = (e) => { query = e.target.value; draw(); };
+  draw();
+  if (!query) $('#q').focus();
 }
 
 async function newItem(from) {
@@ -272,7 +281,7 @@ async function startShooting(item, mode = 'shoot', fresh = false) {
           await db.deleteItem(it.id);
           const last = settings.skuPrefix + String(settings.nextSku - 1).padStart(settings.skuDigits, '0');
           if (it.sku === last) { settings.nextSku -= 1; saveSettings(); } // give the unused SKU back
-          if (location.hash === '#/' || !location.hash) render(); else go('#/');
+          render(); // back to whatever page the camera was opened from
           return;
         }
       }
@@ -332,7 +341,15 @@ async function renderItem(id) {
   let showAllM = false;
 
   let gone = false;
-  const save = debounce(async () => { if (gone) return; item.updatedAt = Date.now(); await db.putItem(item); refreshIssues(); }, 300);
+  let dirty = false;
+  const saveSoon = debounce(async () => { if (gone) return; dirty = false; item.updatedAt = Date.now(); await db.putItem(item); refreshIssues(); }, 300);
+  const save = () => { dirty = true; saveSoon(); };
+  // Every edit saves itself. This catches one made just before leaving the page.
+  flushItem = async () => {
+    if (gone) return;
+    gone = true;
+    if (dirty) { item.updatedAt = Date.now(); await db.putItem(item); }
+  };
 
   const sizeOptions = () => {
     const cat = catById(item.categoryId);
@@ -542,21 +559,6 @@ async function renderItem(id) {
     await db.deleteItem(item.id);
     go('#/');
   };
-
-  const d = dock(`<button class="btn ibtn" id="saveHome" aria-label="Back to home">←</button><button class="btn primary" id="saveBtn">Save</button><button class="btn ibtn" id="plusNew" aria-label="New listing"><span class="plus"></span></button>`);
-  $('#saveHome', d).onclick = async () => { gone = true; item.updatedAt = Date.now(); await db.putItem(item); toast(`Saved ${item.sku}`); go('#/'); };
-  $('#saveBtn', d).onclick = async (e) => {
-    const btn = e.currentTarget;
-    item.updatedAt = Date.now();
-    await db.putItem(item);
-    refreshIssues();
-    btn.classList.remove('saved'); void btn.offsetWidth; btn.classList.add('saved');
-    btn.textContent = 'Saved';
-    clearTimeout(btn.t);
-    btn.t = setTimeout(() => { btn.classList.remove('saved'); btn.textContent = 'Save'; }, 1200);
-    navigator.vibrate?.(15);
-  };
-  $('#plusNew', d).onclick = async () => { gone = true; await db.putItem(item); newListingCamera(); };
 }
 
 function pickCategory(sex, onPick) {
@@ -604,7 +606,8 @@ async function renderExport() {
   const picked = new Set(ready.filter((r) => !preset || preset.includes(r.it.id)).map((r) => r.it.id));
 
   view.innerHTML = `
-    ${ready.length ? `<div class="xhead"><span class="hint" id="sum"></span><button class="link" id="toggleAll"></button></div>` : ''}
+    ${ready.length ? `<div class="xhead"><div><span class="hint" id="sum"></span><button class="link" id="toggleAll"></button></div>
+      <button class="btn primary" id="build"></button></div>` : ''}
     <div class="xlist" id="xlist">${rows.length ? '' : '<p class="hint" style="padding:0 17px">No items to export yet.</p>'}</div>
     <div class="sheet" id="out" hidden>
       <div class="sheet-title">Files ready</div>
@@ -644,7 +647,6 @@ async function renderExport() {
   }
 
   const selected = () => ready.filter((r) => picked.has(r.it.id)).map((r) => r.it);
-  let bar;
   function update() {
     const sel = selected();
     if ($('#sum')) {
@@ -653,8 +655,8 @@ async function renderExport() {
       $('#sum').textContent = `${sel.length} selected · ${photos} photo${photos === 1 ? '' : 's'}${blocked ? ` · ${blocked} missing info` : ''}`;
       $('#toggleAll').textContent = sel.length === ready.length ? 'Deselect all' : 'Select all';
     }
-    bar?.remove();
-    bar = exportBar(sel.length, build, 'EXPORT SELECTED');
+    const btn = $('#build');
+    if (btn) { btn.disabled = !sel.length; btn.textContent = `Export ${sel.length}`; }
     $('#out').hidden = true; // selection changed, files need rebuilding
   }
   $('#toggleAll')?.addEventListener('click', () => {
@@ -663,15 +665,14 @@ async function renderExport() {
     box.querySelectorAll('.xrow:not(.missing)').forEach((el) => { el.classList.toggle('on', !allOn); el.classList.toggle('off', allOn); });
     update();
   });
+  $('#build')?.addEventListener('click', build);
   update();
-  if (preset && selected().length) build();
 
   async function build() {
     const items = selected();
-    const go_ = bar.querySelector('.xbar-go');
-    go_.disabled = true;
-    bar.classList.add('busy');
-    go_.firstChild.textContent = 'BUILDING…';
+    const btn = $('#build');
+    btn.disabled = true;
+    btn.textContent = 'Building…';
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
       const csv = new File([buildCsv(items, settings)], `quick-listings-${stamp}.csv`, { type: 'text/csv' });
@@ -687,9 +688,8 @@ async function renderExport() {
     } catch (e) {
       toast('Export failed: ' + e.message);
     }
-    go_.disabled = false;
-    bar.classList.remove('busy');
-    go_.firstChild.textContent = 'EXPORT SELECTED';
+    btn.disabled = false;
+    btn.textContent = `Export ${items.length}`;
   }
 
   function showOutputs(csv, zip, items) {
