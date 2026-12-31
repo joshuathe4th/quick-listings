@@ -150,6 +150,7 @@ async function renderList() {
   const all = (await db.allItems()).sort((a, b) => b.createdAt - a.createdAt);
   const shown = all.filter((i) => inFilter(i, settings.filter)).sort(archivedLast);
   const archive = settings.filter === 'done';
+  const count = shown.filter((i) => archive || i.status !== 'exported').length; // the Archived section has its own
   const counts = skuCounts(all.filter((i) => i.status !== 'exported'));
   if (!shown.length) selecting = false;
   drawTools(all, 'filter', 'view');
@@ -161,7 +162,7 @@ async function renderList() {
         <button class="act" id="actDelete">Delete</button>
         <button class="act" id="actArchive">${archive ? 'Restore' : 'Archive'}</button>
         <button class="act" id="actDup">Duplicate</button>` : `
-        <span class="hint">${shown.length} item${shown.length === 1 ? '' : 's'}</span>`}
+        <span class="hint">${count} item${count === 1 ? '' : 's'}</span>`}
       <button class="link" id="selToggle">${selecting ? 'Done' : 'Select'}</button>
     </div>
     <div class="${settings.view === 'list' ? 'rows' : 'tiles'}" id="items"></div>`;
