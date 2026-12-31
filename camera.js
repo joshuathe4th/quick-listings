@@ -21,21 +21,29 @@ export function mountCamera(box, { onShot, onClose, onError }) {
   video.addEventListener('loadedmetadata', fit);
   video.addEventListener('resize', fit);
 
+  const open = async (size) => {
+    const s = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: 'environment' }, resizeMode: { ideal: 'none' }, ...size },
+    });
+    // The page may have been left while the permission prompt was showing.
+    if (stopped) { s.getTracks().forEach((t) => t.stop()); return false; }
+    release();
+    stream = s;
+    return true;
+  };
+  const show = async () => { video.srcObject = stream; await video.play().catch(() => {}); };
+  // Held upright, a phone should give a tall picture. A wide one is sideways or cut from the real frame.
+  const sideways = () => matchMedia('(pointer: coarse) and (orientation: portrait)').matches && video.videoWidth > video.videoHeight;
+
   const start = async () => {
-    if (!live()) {
-      const s = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        // Only a height: asking for a width too sets a shape, and phones may crop the picture to match it
-        // (WebKit is inconsistent about which way round it reads that shape when held upright).
-        video: { facingMode: { ideal: 'environment' }, height: { ideal: 3024 }, resizeMode: { ideal: 'none' } },
-      });
-      // The page may have been left while the permission prompt was showing.
-      if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
-      release();
-      stream = s;
-    }
-    video.srcObject = stream;
-    await video.play().catch(() => {});
+    // Only a height: asking for a width too sets a shape, and phones may crop the picture to match it.
+    if (!live() && !await open({ height: { ideal: 3024 } })) return;
+    await show();
+    if (!sideways()) return;
+    await new Promise((r) => setTimeout(r, 400)); // the size can take a moment to settle after a turn
+    if (stopped || !sideways()) return;
+    release(); // iPhones run one camera request at a time
+    if (await open({ width: { ideal: 3024 }, height: { ideal: 4032 } })) await show();
   };
   const run = () => start().catch((e) => { if (!stopped) onError(e); });
 
