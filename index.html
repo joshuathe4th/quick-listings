@@ -10,16 +10,16 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="preload" href="assets/tiny5.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <title>Quick Listings</title>
 </head>
 <body>
   <header class="bar">
-    <button id="back" class="icon" aria-label="Back" hidden>←</button>
-    <a class="brand" href="#/"><img src="assets/logo.svg" width="22.2222" height="17.001" alt="">QUIK LISTINGS</a>
+    <button id="back" class="icon" aria-label="Back" hidden><img src="assets/back.svg" width="24" height="24" alt=""></button>
+    <a class="brand" href="#/">+ Quick Listings</a>
+    <h1 id="heading" class="page-title" hidden></h1>
   </header>
-  <h1 id="heading" class="page-title" hidden></h1>
   <main id="view"></main>
   <nav id="nav" aria-label="Main">
     <button data-page=""><span class="nav-i"><img class="off" src="assets/nav-items.svg" width="24" height="24" alt=""><img class="on" src="assets/nav-items-on.svg" width="24" height="24" alt=""></span>Items</button>

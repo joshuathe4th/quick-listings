@@ -94,6 +94,7 @@ async function render() {
     if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   $('#heading').hidden = !page;
+  $('.brand').hidden = !!page;
   view.classList.remove('flush');
   if (page) { selecting = false; homePicked.clear(); }
   if (page === 'item' && id) return renderItem(id);
@@ -119,10 +120,10 @@ async function renderList() {
 
   view.innerHTML = `
     <div class="hero">
-      <button class="hero-new" id="new" aria-label="New item"><span class="plus"></span></button>
-      <button class="hero-cam" id="shoot" aria-label="Shoot photos"><img src="assets/camera.svg" width="42" height="42" alt=""></button>
+      <button class="hero-new" id="new" aria-label="New item"><img src="assets/plus.svg" width="32" height="32" alt=""></button>
+      <button class="hero-cam" id="shoot" aria-label="Shoot photos"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt=""></button>
     </div>
-    ${!lists ? '<p class="hint" style="margin:12px 7px 0">Crosslist categories load the first time you’re online.</p>' : ''}
+    ${!lists ? '<p class="hint" style="margin:12px 0 0">Crosslist categories load the first time you’re online.</p>' : ''}
     <div class="tabs">
       ${selecting ? `
         <button class="act" id="actDelete">Delete</button>
@@ -131,7 +132,7 @@ async function renderList() {
         <button data-tab="todo" class="${tab === 'todo' ? 'on' : ''}">Items (${todo.length})</button>
         <button data-tab="done" class="${tab === 'done' ? 'on' : ''}">Archive (${done.length})</button>`}
       <button class="selbtn ${selecting ? 'on' : ''}" id="selToggle" aria-label="${selecting ? 'Done selecting' : 'Select items'}" ${shown.length ? '' : 'hidden'}>
-        <img src="assets/select.svg" width="25" height="25" alt=""></button>
+        <img src="assets/${selecting ? 'tile-check' : 'select-off'}.svg" width="24" height="24" alt=""></button>
     </div>
     <div class="tiles" id="items"></div>`;
 
@@ -170,8 +171,8 @@ async function renderList() {
 
   const box = $('#items');
   if (!shown.length && tab === 'todo') {
-    box.innerHTML = `<button class="tile add" id="addNew"><div class="tile-img"><span class="plus grey"></span></div>
-      <div class="tile-cap"><span>Add New</span><img src="assets/dot-add.svg" width="11" height="11" alt=""></div></button>`;
+    box.innerHTML = `<button class="tile add" id="addNew"><div class="tile-img"><img src="assets/plus.svg" width="32" height="32" alt=""></div>
+      <div class="tile-cap"><span>+ Add New</span></div></button>`;
     $('#addNew').onclick = () => newListingCamera();
   } else if (!shown.length) {
     box.innerHTML = '<p class="hint">Nothing archived yet. Exported items land here.</p>';
@@ -181,7 +182,7 @@ async function renderList() {
     if (selecting) {
       el.classList.add('selectable');
       el.classList.toggle('picked', homePicked.has(it.id));
-      el.querySelector('.tile-img').insertAdjacentHTML('beforeend', '<span class="tick"><img src="assets/check-on.svg" width="25" height="25" alt=""></span>');
+      el.querySelector('.tile-img').insertAdjacentHTML('beforeend', '<span class="tick"><img src="assets/tile-check.svg" width="24" height="24" alt=""></span>');
       el.onclick = () => {
         homePicked.has(it.id) ? homePicked.delete(it.id) : homePicked.add(it.id);
         el.classList.toggle('picked', homePicked.has(it.id));
@@ -378,7 +379,7 @@ async function renderItem(id) {
         ${SIZE_CHIPS.map((z) => `<button type="button" data-v="${z}">${z}</button>`).join('')}</div>
         <input id="sizeText" placeholder="Other size, e.g. 32, 10, 32x30" autocomplete="off" style="margin-top:6px" value="${esc(SIZE_CHIPS.includes(item.sizeLabel) ? '' : item.sizeLabel)}">
         <span class="hint" id="sizeHint"></span></label>
-      <label class="f"><span>Category</span><button type="button" class="btn block" id="catBtn" style="justify-content:flex-start;font-weight:400"></button></label>
+      <label class="f"><span>Category</span><button type="button" class="btn block" id="catBtn"></button></label>
       <div class="grid2">
         <label class="f"><span>Brand</span><input id="brand" autocomplete="off" value="${esc(item.brand)}"></label>
         <label class="f"><span>Condition</span><select id="condition">
@@ -511,8 +512,8 @@ async function renderItem(id) {
       box.appendChild(d);
     }
     box.insertAdjacentHTML('beforeend', `
-      <button type="button" class="addph" id="cam"><img src="assets/camera.svg" width="42" height="42" alt="">Camera</button>
-      <label class="addph"><span class="plus grey"></span>Library<input type="file" accept="image/*" multiple id="lib"></label>`);
+      <button type="button" class="addph" id="cam"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt="">Camera</button>
+      <label class="addph"><img src="assets/plus.svg" width="32" height="32" alt="">Library<input type="file" accept="image/*" multiple id="lib"></label>`);
     const onFiles = async (e) => {
       const files = [...e.target.files];
       if (!files.length) return;
@@ -611,7 +612,7 @@ async function renderExport() {
   view.innerHTML = `
     ${ready.length ? `<div class="xhead"><div><span class="hint" id="sum"></span><button class="link" id="toggleAll"></button></div>
       <button class="btn primary" id="build"></button></div>` : ''}
-    <div class="xlist" id="xlist">${rows.length ? '' : '<p class="hint" style="padding:0 17px">No items to export yet.</p>'}</div>
+    <div class="xlist" id="xlist">${rows.length ? '' : '<p class="hint" style="padding:0 10px">No items to export yet.</p>'}</div>
     <div class="sheet" id="out" hidden>
       <div class="sheet-title">Files ready</div>
       <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map.</p>
@@ -630,8 +631,8 @@ async function renderExport() {
         ${ok ? (r.warnings.length ? `<span class="xsub warn">Check: ${esc(r.warnings.join(', '))}</span>` : '')
           : `<span class="xsub">${esc(r.it.sku)} · ${esc(r.errors.join(', '))}</span>`}</div>
       <div class="xbox">${ok
-        ? '<img class="i-on" src="assets/check-on.svg" width="25" height="25" alt=""><img class="i-off" src="assets/check-off.svg" width="25.667" height="25.667" alt="">'
-        : '<img src="assets/missing.svg" width="29" height="29" alt="">'}</div>`;
+        ? '<img class="i-on" src="assets/select-on.svg" width="46" height="46" alt=""><img class="i-off" src="assets/select-off.svg" width="24" height="24" alt="">'
+        : '<span class="xneed">!</span>'}</div>`;
     el.querySelector('.xthumb').onclick = (e) => { e.stopPropagation(); go('#/item/' + r.it.id); };
     el.onclick = () => {
       if (!ok) return toast('Required: ' + r.errors.join(', ') + '. Tap the photo to fix.');
