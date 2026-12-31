@@ -16,11 +16,18 @@ export function mountCamera(box, { onShot, onClose, onError }) {
   let stopped = false;
   let queue = Promise.resolve();
 
+  // The preview takes the shape of the camera's picture, so nothing is cut off. Fires again if the phone is turned.
+  const fit = () => { if (video.videoWidth) box.style.setProperty('--ar', video.videoWidth / video.videoHeight); };
+  video.addEventListener('loadedmetadata', fit);
+  video.addEventListener('resize', fit);
+
   const start = async () => {
     if (!live()) {
       const s = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 3024 }, height: { ideal: 4032 } },
+        // Only a height: asking for a width too sets a shape, and phones may crop the picture to match it
+        // (WebKit is inconsistent about which way round it reads that shape when held upright).
+        video: { facingMode: { ideal: 'environment' }, height: { ideal: 3024 }, resizeMode: { ideal: 'none' } },
       });
       // The page may have been left while the permission prompt was showing.
       if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
@@ -38,14 +45,12 @@ export function mountCamera(box, { onShot, onClose, onError }) {
 
   box.querySelector('.cam-shutter').onclick = () => {
     if (!video.videoWidth || stopped) return;
-    // Save exactly what the preview shows: the preview is a centred crop of the camera picture.
-    const ratio = video.clientWidth / video.clientHeight;
-    const w = Math.min(video.videoWidth, video.videoHeight * ratio), h = w / ratio;
+    const w = video.videoWidth, h = video.videoHeight; // the whole picture, same as the preview
     const scale = Math.min(1, MAX_EDGE / Math.max(w, h));
     const c = document.createElement('canvas');
     c.width = Math.round(w * scale);
     c.height = Math.round(h * scale);
-    c.getContext('2d').drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - h) / 2, w, h, 0, 0, c.width, c.height);
+    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
     navigator.vibrate?.(25);
     const f = box.querySelector('.cam-flash');
     f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
