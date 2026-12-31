@@ -1,9 +1,9 @@
 import { db } from './db.js';
 import { makeZip } from './zip.js';
-import { openCamera } from './camera.js';
+import { mountCamera } from './camera.js';
 import {
   CONDITIONS, COLORS, MEASUREMENTS, relevantMeasurements, loadCachedLists, refreshLists,
-  photoName, buildCsv, buildDescription, checkItem, safeSku,
+  buildCsv, buildDescription, checkItem, safeSku,
   REQUIRABLE, exportPhotoNames,
 } from './crosslist.js';
 
@@ -73,13 +73,15 @@ $('#back').onclick = () => go(backTo);
 let backTo = '#/';     // last page that wasn't an item; the back arrow returns there
 let flushItem = null;  // saves the open item's latest edits; set while an item is open
 let saveOpenItem = null;
-async function leaveItem() { const f = flushItem; flushItem = saveOpenItem = null; await f?.(); }
+let cameraItem = null; // id of the item whose page has the camera open
+let freshItem = null;  // { id, sku } of the item just made with Add New; dropped if left blank
+async function leaveItem(forNew = false) { const f = flushItem; flushItem = saveOpenItem = null; await f?.(forNew); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveOpenItem?.(); });
 
 $('#nav').onclick = async (e) => {
   const page = e.target.closest('button')?.dataset.page;
   if (page === undefined) return;
-  if (page === 'item') { await leaveItem(); return newListingCamera(); }
+  if (page === 'item') return newListing();
   if (page === 'export' && selecting && homePicked.size) pendingExport = [...homePicked];
   go('#/' + page);
 };
@@ -189,11 +191,8 @@ async function renderList() {
   if (!archive && !selecting) {
     box.innerHTML = `
       <button class="tile add" id="addNew"><div class="tile-img"><img class="big" src="assets/plus.svg" width="32" height="32" alt="">
-        <img class="small" src="assets/plus-small.svg" width="11.4872" height="11.4872" alt=""></div><div class="tile-cap"><span>+ Add New</span></div></button>
-      <button class="tile add" id="shoot"><div class="tile-img"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt=""></div>
-        <div class="tile-cap"><span>Shoot Batch</span></div></button>`;
-    $('#addNew').onclick = () => newListingCamera();
-    $('#shoot').onclick = async () => startShooting(await createItem());
+        <img class="small" src="assets/plus-small.svg" width="11.4872" height="11.4872" alt=""></div><div class="tile-cap"><span>+ Add New</span></div></button>`;
+    $('#addNew').onclick = newListing;
   }
   for (const it of shown) {
     const el = itemTile(it, counts);
@@ -260,63 +259,29 @@ async function renderSearch() {
   if (!query) $('#q').focus();
 }
 
-async function newItem(from) {
-  const item = await createItem(from);
-  go('#/item/' + item.id);
-  if (from) toast(`Copied into ${item.sku}. Add photos and change what's different.`);
+// Add New: makes an item and opens its page with the camera on.
+let making = false;
+async function newListing() {
+  if (making) return;
+  making = true;
+  try {
+    await leaveItem(true);
+    const item = await createItem();
+    freshItem = { id: item.id, sku: item.sku };
+    cameraItem = item.id;
+    go('#/item/' + item.id);
+  } finally { making = false; }
 }
 
-// Opens the camera on an item. Each shot saves immediately; "Next item" makes a new one.
-// New listing straight into camera mode. Exit with nothing taken drops the empty listing.
-async function newListingCamera() {
-  const item = await createItem();
-  startShooting(item, 'item', true);
-}
+// A new item nobody touched: no photos and nothing filled in.
+const isBlank = (it, sku) => it.sku === sku && it.status === 'draft' && !it.photos.length && !Object.keys(it.m).length
+  && it.condition === settings.defaultCondition
+  && ['title', 'price', 'sex', 'categoryId', 'sizeLabel', 'brand', 'color', 'weight', 'notes', 'internalNote'].every((k) => !String(it[k] ?? '').trim());
 
-async function startShooting(item, mode = 'shoot', fresh = false) {
-  let current = item;
-  const ok = await openCamera({
-    mode,
-    discardShots: async (n) => {
-      current = (await db.getItem(current.id)) || current;
-      const gone = current.photos.splice(-n, n);
-      for (const p of gone) await db.deletePhoto(p);
-      await db.putItem(current);
-    },
-    getItem: () => current,
-    saveShot: async (blob) => {
-      const pid = uid();
-      await db.putPhoto(pid, blob);
-      current = (await db.getItem(current.id)) || current;
-      current.photos.push(pid);
-      current.updatedAt = Date.now();
-      await db.putItem(current);
-    },
-    saveTitle: async (title) => {
-      current = (await db.getItem(current.id)) || current;
-      if ((current.title || '') === title) return;
-      current.title = title;
-      current.updatedAt = Date.now();
-      await db.putItem(current);
-    },
-    nextItem: async () => { current = await createItem(); },
-    onClose: async (reason) => {
-      if (fresh && reason === 'exit') {
-        const it = await db.getItem(current.id);
-        if (it && !it.photos.length && !it.title.trim()) {
-          await db.deleteItem(it.id);
-          const last = settings.skuPrefix + String(settings.nextSku - 1).padStart(settings.skuDigits, '0');
-          if (it.sku === last) { settings.nextSku -= 1; saveSettings(); } // give the unused SKU back
-          render(); // back to whatever page the camera was opened from
-          return;
-        }
-      }
-      const target = '#/item/' + current.id;
-      if (location.hash === target) render(); else go(target);
-    },
-    toast,
-  });
-  if (!ok && !item.photos.length) go('#/item/' + item.id);
+async function dropBlank(it) {
+  await db.deleteItem(it.id);
+  const last = settings.skuPrefix + String(settings.nextSku - 1).padStart(settings.skuDigits, '0');
+  if (it.sku === last) { settings.nextSku -= 1; saveSettings(); } // give the unused SKU back
 }
 
 async function createItem(from) {
@@ -363,7 +328,11 @@ async function shrink(file) {
 async function renderItem(id) {
   let item = await db.getItem(id);
   if (!item) return go('#/');
-  $('#heading').textContent = item.sku || 'Item';
+  $('#heading').innerHTML = `<input id="title" aria-label="Title" placeholder="Item title" maxlength="255" autocomplete="off" enterkeyhint="done" value="${esc(item.title)}">`;
+  $('#title').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+  $('#tools').innerHTML = '<button type="button" class="pill" id="newItem">+ New Item</button>';
+  $('#newItem').onclick = newListing;
+  window.scrollTo(0, 0);
   let showAllM = false;
 
   let gone = false;
@@ -376,7 +345,19 @@ async function renderItem(id) {
     dirty = false; item.updatedAt = Date.now(); await db.putItem(item);
   };
   const saveNow = saveOpenItem;
-  flushItem = async () => { await saveNow(); gone = true; };
+  let stopCamera = null;
+  flushItem = async (forNew) => {
+    await stopCamera?.(forNew);
+    await saveNow();
+    const deleted = gone;
+    gone = true;
+    if (!forNew && location.hash === '#/item/' + id) return; // same page being redrawn
+    cameraItem = null;
+    if (freshItem?.id === id) {
+      if (!deleted && isBlank(item, freshItem.sku)) await dropBlank(item);
+      freshItem = null;
+    }
+  };
 
   const sizeOptions = () => {
     const cat = catById(item.categoryId);
@@ -385,17 +366,16 @@ async function renderItem(id) {
   };
 
   view.innerHTML = `
-    <div class="card"><h2>Photos</h2><div class="photos" id="photos"></div>
-      <p class="hint">First photo is the cover. Saved as ${esc(photoName(item.sku, 0))}, ${esc(photoName(item.sku, 1))}…</p></div>
+    <div class="card"><div class="cam" id="camera" hidden></div><div class="photos" id="photos"></div>
+      <p class="hint" id="photoHint">First photo is the cover. Tap a photo to move it.</p></div>
 
     <div class="card"><h2>Basics</h2>
-      <label class="f"><span>Title <b id="tlen"></b></span><input id="title" maxlength="255" autocomplete="off" value="${esc(item.title)}"></label>
       <div class="grid2">
         <label class="f"><span>SKU</span><input id="sku" autocomplete="off" autocapitalize="characters" value="${esc(item.sku)}"></label>
         <label class="f"><span>Price ($)</span><input id="price" inputmode="decimal" value="${esc(item.price)}"></label>
       </div>
       <label class="f"><span>Sex</span><div class="seg" id="sex">
-        ${['M', 'F', 'U'].map((s) => `<button type="button" data-v="${s}" class="${item.sex === s ? 'on' : ''}">${s}</button>`).join('')}
+        ${[['M', 'Mens'], ['F', 'Womens'], ['U', 'Unisex']].map(([s, l]) => `<button type="button" data-v="${s}" class="${item.sex === s ? 'on' : ''}">${l}</button>`).join('')}
       </div></label>
       <label class="f"><span>Size</span><div class="chips" id="sizeChips">
         ${SIZE_CHIPS.map((z) => `<button type="button" data-v="${z}">${z}</button>`).join('')}</div>
@@ -437,19 +417,10 @@ async function renderItem(id) {
   for (const key of ['title', 'sku', 'price', 'brand', 'weight', 'notes', 'internalNote']) {
     $('#' + key).addEventListener('input', (e) => {
       item[key] = e.target.value;
-      if (key === 'sku') $('#heading').textContent = item.sku;
-      if (key === 'title') updateTitleLen();
       save();
     });
   }
   for (const key of ['condition', 'color']) $('#' + key).addEventListener('change', (e) => { item[key] = e.target.value; save(); });
-
-  const updateTitleLen = () => {
-    const n = item.title.trim().length;
-    $('#tlen').textContent = `${n}/80`;
-    $('#tlen').style.color = n > 80 ? 'var(--warn)' : '';
-  };
-  updateTitleLen();
 
   // sex
   view.querySelectorAll('#sex button').forEach((b) => (b.onclick = () => {
@@ -505,54 +476,104 @@ async function renderItem(id) {
   $('#allM').onclick = () => { showAllM = !showAllM; drawMeas(); };
   drawMeas();
 
-  // photos
-  const drawPhotos = async () => {
-    const box = $('#photos');
-    box.innerHTML = '';
-    for (let i = 0; i < item.photos.length; i++) {
-      const pid = item.photos[i];
-      const blob = await db.getPhoto(pid);
-      const d = document.createElement('div');
-      d.className = 'ph';
-      d.innerHTML = `${blob ? `<img src="${objUrl(blob)}" alt="">` : ''}<span class="n">${i + 1}</span>
-        <div class="tools"><button data-a="l" aria-label="Move left">◀</button><button data-a="x" aria-label="Remove">✕</button><button data-a="r" aria-label="Move right">▶</button></div>`;
-      d.querySelector('.tools').onclick = async (e) => {
-        const a = e.target.dataset.a;
-        if (!a) return;
-        if (a === 'x') {
-          if (!confirm('Remove this photo?')) return;
-          item.photos.splice(i, 1);
-          await db.deletePhoto(pid);
-        } else {
-          const j = a === 'l' ? i - 1 : i + 1;
-          if (j < 0 || j >= item.photos.length) return;
-          [item.photos[i], item.photos[j]] = [item.photos[j], item.photos[i]];
-        }
-        await db.putItem(item);
-        drawPhotos(); refreshIssues();
-      };
-      box.appendChild(d);
-    }
-    box.insertAdjacentHTML('beforeend', `
-      <button type="button" class="addph" id="cam"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt="">Camera</button>
-      <label class="addph"><img src="assets/plus.svg" width="32" height="32" alt="">Library<input type="file" accept="image/*" multiple id="lib"></label>`);
-    const onFiles = async (e) => {
-      const files = [...e.target.files];
-      if (!files.length) return;
-      toast(`Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`);
-      for (const f of files) {
-        const blob = await shrink(f);
-        const pid = uid();
-        await db.putPhoto(pid, blob);
-        item.photos.push(pid);
+  // photos: a scrolling row under the camera while it's open, otherwise a grid with the add buttons
+  const box = $('#photos');
+  const imgs = new Map(); // photo id -> its <img>, reused so the row doesn't flicker after each shot
+  let moving = null;      // photo whose move arrows are showing
+  const photoEl = (pid) => {
+    const d = document.createElement('div');
+    d.className = 'ph' + (moving === pid ? ' sel' : '');
+    d.innerHTML = `<button type="button" class="ph-x" data-a="x" aria-label="Remove photo"><img src="assets/photo-remove.svg" width="19.5" height="19.5" alt=""></button>
+      ${moving === pid ? '<div class="tools"><button type="button" data-a="l" aria-label="Move left">◀</button><button type="button" data-a="r" aria-label="Move right">▶</button></div>' : ''}`;
+    if (imgs.get(pid)) d.prepend(imgs.get(pid));
+    d.onclick = async (e) => {
+      const a = e.target.closest('button')?.dataset.a;
+      const i = item.photos.indexOf(pid);
+      if (i < 0) return;
+      if (!a) { moving = moving === pid ? null : pid; return drawPhotos(); }
+      if (a === 'x') {
+        if (!confirm('Remove this photo?')) return;
+        item.photos.splice(i, 1);
+        await db.deletePhoto(pid);
+      } else {
+        const j = a === 'l' ? i - 1 : i + 1;
+        if (j < 0 || j >= item.photos.length) return;
+        [item.photos[i], item.photos[j]] = [item.photos[j], item.photos[i]];
       }
       await db.putItem(item);
       drawPhotos(); refreshIssues();
     };
-    $('#cam').onclick = async () => { await db.putItem(item); gone = true; startShooting(item, 'item'); };
-    $('#lib').onchange = onFiles;
+    return d;
   };
-  drawPhotos();
+  const drawPhotos = async (toEnd = false) => {
+    for (const pid of [...item.photos]) {
+      if (imgs.has(pid)) continue;
+      const blob = await db.getPhoto(pid);
+      if (gone) return;
+      if (!blob || imgs.has(pid)) continue;
+      const img = document.createElement('img');
+      img.src = objUrl(blob);
+      img.alt = '';
+      imgs.set(pid, img);
+    }
+    const x = box.scrollLeft;
+    const open = !!stopCamera;
+    box.classList.toggle('strip', open);
+    box.replaceChildren(...item.photos.map(photoEl));
+    if (open) {
+      if (!item.photos.length) box.innerHTML = '<p class="hint">Photos show up here as you take them.</p>';
+      box.scrollLeft = toEnd ? box.scrollWidth : x;
+    } else {
+      box.insertAdjacentHTML('beforeend', `
+        <button type="button" class="addph" id="cam" aria-label="Add photo with camera"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt=""></button>
+        <label class="addph"><img src="assets/plus-small.svg" width="11.4872" height="11.4872" alt="">Library<input type="file" accept="image/*" multiple id="lib"></label>`);
+      $('#cam').onclick = openCam;
+      $('#lib').onchange = onFiles;
+    }
+    fade();
+  };
+  const fade = () => box.classList.toggle('more', !!stopCamera && box.scrollLeft > 4);
+  box.addEventListener('scroll', fade, { passive: true });
+
+  const addPhoto = async (blob) => {
+    const pid = uid();
+    await db.putPhoto(pid, blob);
+    item.photos.push(pid);
+    item.updatedAt = Date.now();
+    await db.putItem(item);
+  };
+  const onFiles = async (e) => {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    toast(`Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`);
+    for (const f of files) await addPhoto(await shrink(f));
+    if (gone) return;
+    drawPhotos(); refreshIssues();
+  };
+
+  const closeCam = async () => {
+    const stop = stopCamera;
+    stopCamera = null;
+    cameraItem = null;
+    $('#camera').hidden = true;
+    await stop?.();
+    if (!gone) drawPhotos();
+  };
+  function openCam() {
+    cameraItem = id;
+    $('#camera').hidden = false;
+    stopCamera = mountCamera($('#camera'), {
+      onShot: async (blob) => {
+        try { await addPhoto(blob); } catch (err) { return toast('Could not save photo: ' + err.message); }
+        if (!gone) { drawPhotos(true); refreshIssues(); }
+      },
+      onClose: closeCam,
+      onError: () => { toast('Camera not available. Allow camera access, or use Library.'); closeCam(); },
+    });
+    drawPhotos(true);
+    window.scrollTo(0, 0);
+  }
+  if (cameraItem === id) openCam(); else drawPhotos();
 
   // issues
   const refreshIssues = async () => {
@@ -563,11 +584,12 @@ async function renderItem(id) {
       || '<li style="color:var(--ok)">Ready for Crosslist</li>';
     $('#descPrev').textContent = buildDescription(item, settings) || '(empty)';
     // Red dot on every required field that isn't filled
-    const FIELD = { photos: '#photos', title: '#title', sku: '#sku', price: '#price', sex: '#sex', size: '#sizeChips', category: '#catBtn',
+    const FIELD = { photos: '#photoHint', title: '#title', sku: '#sku', price: '#price', sex: '#sex', size: '#sizeChips', category: '#catBtn',
       brand: '#brand', condition: '#condition', color: '#color', weight: '#weight', measurements: '#meas', notes: '#notes' };
     for (const [key, sel] of Object.entries(FIELD)) {
       const el = $(sel);
-      const lab = el.closest('label.f')?.querySelector(':scope > span') || el.closest('.card').querySelector('h2');
+      const lab = key === 'photos' ? el : key === 'title' ? el.parentElement
+        : el.closest('label.f')?.querySelector(':scope > span') || el.closest('.card').querySelector('h2');
       lab.classList.toggle('need', missing.includes(key));
     }
   };
