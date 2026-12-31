@@ -61,7 +61,7 @@ button.pill::after { content: ''; position: absolute; inset: -10px 0; }
 .tile.add .tile-cap { color: var(--peach); }
 .tile.add .tile-img, .addph { border: 2px dashed var(--peach); border-radius: var(--r-photo); background: none; }
 .tile.add img, .addph img { display: block; }
-.tiles .small, .rows .big { display: none !important; }
+.tiles .small, .rows .big, .rows .grid-only { display: none !important; }
 .tile .xneed { position: absolute; right: 8px; top: 8px; background: var(--white); }
 .tag { position: absolute; left: 8px; top: 8px; padding: 0 7px; border-radius: var(--r-pill); background: rgba(44, 44, 44, .8); color: var(--white); font: 500 11px/18px var(--font); }
 
