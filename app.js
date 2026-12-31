@@ -351,7 +351,8 @@ async function renderItem(id) {
     if (gone || !dirty) return;
     dirty = false; item.updatedAt = Date.now(); await db.putItem(item);
   };
-  flushItem = async () => { await saveOpenItem(); gone = true; };
+  const saveNow = saveOpenItem;
+  flushItem = async () => { await saveNow(); gone = true; };
 
   const sizeOptions = () => {
     const cat = catById(item.categoryId);
