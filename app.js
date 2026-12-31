@@ -347,8 +347,10 @@ async function renderItem(id) {
   };
   const saveNow = saveOpenItem;
   let stopCamera = null;
+  let saving = null; // photos still being saved after the camera was closed
   flushItem = async (forNew) => {
     await stopCamera?.(forNew);
+    await saving;
     await saveNow();
     const deleted = gone;
     gone = true;
@@ -367,8 +369,7 @@ async function renderItem(id) {
   };
 
   view.innerHTML = `
-    <div class="card"><div class="cam" id="camera" hidden></div><div class="photos" id="photos"></div>
-      <p class="hint" id="photoHint">First photo is the cover. Hold and drag to reorder.</p></div>
+    <div class="card"><div class="cam" id="camera" hidden></div><div class="photos" id="photos"></div></div>
 
     <div class="card"><h2>Basics</h2>
       <div class="grid2">
@@ -528,11 +529,10 @@ async function renderItem(id) {
     }
     if (drag.active) return; // redrawn when the photo is dropped
     const x = box.scrollLeft;
-    const open = !!stopCamera;
+    const open = !$('#camera').hidden;
     box.classList.toggle('strip', open);
     box.replaceChildren(...item.photos.map(photoEl));
     if (open) {
-      if (!item.photos.length) box.innerHTML = '<p class="hint">Photos show up here as you take them.</p>';
       box.scrollLeft = toEnd ? box.scrollWidth : x;
     } else {
       box.insertAdjacentHTML('beforeend', `
@@ -543,7 +543,7 @@ async function renderItem(id) {
     }
     fade();
   };
-  const fade = () => box.classList.toggle('more', !!stopCamera && box.scrollLeft > 4);
+  const fade = () => box.classList.toggle('more', !$('#camera').hidden && box.scrollLeft > 4);
   box.addEventListener('scroll', fade, { passive: true });
 
   const addPhoto = async (blob) => {
@@ -562,14 +562,34 @@ async function renderItem(id) {
     drawPhotos(); refreshIssues();
   };
 
-  const closeCam = async () => {
-    const stop = stopCamera;
+  // Turns the camera off; a photo still being saved finishes on its own.
+  const cameraOff = () => {
+    saving = stopCamera?.() ?? saving;
     stopCamera = null;
     cameraItem = null;
-    $('#camera').hidden = true;
-    await stop?.();
-    if (!gone) drawPhotos();
+    pastCamera.disconnect();
   };
+  const closeCam = () => {
+    if (gone || $('#camera').hidden) return;
+    cameraOff();
+    // Keep what's on screen where it is when the space above it goes away.
+    const anchor = root.nextElementSibling, y = anchor.getBoundingClientRect().top, scrolled = window.scrollY > 0;
+    $('#camera').hidden = true;
+    drawPhotos();
+    if (scrolled) window.scrollBy(0, anchor.getBoundingClientRect().top - y);
+  };
+  // Scrolled past the camera: switch it off right away, and fold its space up once the scrolling stops.
+  let seen = false;
+  const pastCamera = new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) { seen = true; return; }
+    if (!seen || gone || !stopCamera) return;
+    cameraOff();
+    let idle;
+    const done = () => { window.removeEventListener('scroll', wait); closeCam(); };
+    const wait = () => { clearTimeout(idle); idle = setTimeout(done, 150); };
+    window.addEventListener('scroll', wait, { passive: true });
+    wait();
+  }, { rootMargin: `-${Math.round($('.bar').offsetHeight)}px 0px 0px 0px` });
   function openCam() {
     cameraItem = id;
     $('#camera').hidden = false;
@@ -583,6 +603,8 @@ async function renderItem(id) {
     });
     drawPhotos(true);
     window.scrollTo(0, 0);
+    seen = false;
+    pastCamera.observe($('#camera'));
   }
   if (cameraItem === id) openCam(); else drawPhotos();
 
@@ -595,7 +617,7 @@ async function renderItem(id) {
       || '<li style="color:var(--ok)">Ready for Crosslist</li>';
     $('#descPrev').textContent = buildDescription(item, settings) || '(empty)';
     // Red dot on every required field that isn't filled
-    const FIELD = { photos: '#photoHint', title: '#title', sku: '#sku', price: '#price', sex: '#sex', size: '#sizeChips', category: '#catBtn',
+    const FIELD = { photos: '#photos', title: '#title', sku: '#sku', price: '#price', sex: '#sex', size: '#sizeChips', category: '#catBtn',
       brand: '#brand', condition: '#condition', color: '#color', weight: '#weight', measurements: '#meas', notes: '#notes' };
     for (const [key, sel] of Object.entries(FIELD)) {
       const el = $(sel);
