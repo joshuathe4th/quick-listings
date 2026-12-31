@@ -116,32 +116,73 @@ export function buildDescription(item, settings) {
   return parts.join('\n\n');
 }
 
-const num = (v) => v !== '' && v !== null && v !== undefined && !Number.isNaN(Number(v));
+const num = (v) => String(v ?? '').trim() !== '' && Number.isFinite(Number(v));
 
-// Returns {errors: [], warnings: []} for one item. Errors would make Crosslist reject the file.
+const validPrice = (v) => num(v) && Number(v) >= 0;
+const validWeight = (v) => num(v) && Number(v) >= 0;
+const has = (v) => !!String(v ?? '').trim();
+
+// Fields that can be made required in Settings: [key, label, message when it isn't filled, filled(item, category)].
+export const REQUIRABLE = [
+  ['photos', 'Photos', 'No photos', (it) => !!it.photos?.length],
+  ['title', 'Title', 'No title', (it) => has(it.title)],
+  ['sku', 'SKU', 'No SKU', (it) => !!safeSku(it.sku)],
+  ['price', 'Price', 'No price', (it) => validPrice(it.price)],
+  ['sex', 'Sex', 'No sex', (it) => has(it.sex)],
+  ['size', 'Size', 'No size', (it) => has(it.sizeLabel)],
+  ['category', 'Category', 'No category', (it) => has(it.categoryId)],
+  ['brand', 'Brand', 'No brand', (it) => has(it.brand)],
+  ['condition', 'Condition', 'No condition', (it) => has(it.condition)],
+  ['color', 'Color', 'No color', (it) => has(it.color)],
+  ['weight', 'Weight', 'No weight', (it) => validWeight(it.weight)],
+  // One measurement is enough. Categories that use none, such as shoes, always pass.
+  ['measurements', 'Measurements', 'No measurements', (it, cat) => !relevantMeasurements(cat).length || Object.values(it.m || {}).some(has)],
+  ['notes', 'Notes', 'No notes', (it) => has(it.notes)],
+];
+
+// Checks one item.
+//   missing: keys of fields required in Settings that aren't filled. Only these block export.
+//   errors: the same, as messages.
+//   warnings: never block, but Crosslist may reject the file or the item needs a look.
 export function checkItem(item, ctx) {
-  const errors = [], warnings = [];
+  const required = ctx.settings.required || [];
+  const cat = ctx.lists?.categories.find((c) => c.id === item.categoryId);
+  const failed = REQUIRABLE.filter(([key, , , filled]) => required.includes(key) && !filled(item, cat));
+  const missing = failed.map(([key]) => key);
+  const errors = failed.map(([, , msg]) => msg);
+
+  const warnings = [];
+  const warn = (key, msg) => { if (!missing.includes(key)) warnings.push(msg); };
   const title = (item.title || '').trim();
-  if (!item.sku?.trim()) errors.push('Missing SKU');
-  else if (!safeSku(item.sku)) errors.push('SKU needs letters or numbers');
-  else if (ctx.skuCounts?.get(safeSku(item.sku).toLowerCase()) > 1) errors.push('Duplicate SKU');
-  if (title.length < 5) errors.push('Title needs 5+ characters');
-  if (title.length > 255) errors.push('Title over 255 characters');
-  else if (title.length > 80) warnings.push(`Title is ${title.length} chars; eBay cuts at 80`);
-  if (!num(item.price) || Number(item.price) < 0) errors.push('Missing price');
-  if (!item.photos?.length) errors.push('No photos');
-  if (!item.categoryId) errors.push('No category');
-  if (!item.condition) errors.push('No condition');
-  if (item.weight !== '' && item.weight != null) {
-    if (!num(item.weight) || Number(item.weight) < 0) errors.push('Weight must be a number');
-  } else warnings.push('No weight');
+  if (!title) warn('title', 'No title');
+  else if (title.length < 5) warn('title', 'Title under 5 characters');
+  else if (title.length > 255) warn('title', 'Title over 255 characters');
+  else if (title.length > 80) warn('title', `Title is ${title.length} chars; eBay cuts at 80`);
+  if (!validPrice(item.price)) warn('price', has(item.price) ? 'Price must be a number' : 'No price');
+  if (!item.categoryId) warn('category', 'No category');
+  if (!item.condition) warn('condition', 'No condition');
+  if (has(item.weight) && !validWeight(item.weight)) warn('weight', 'Weight must be a number');
+  if (ctx.skuCounts?.get(safeSku(item.sku).toLowerCase()) > 1) warn('sku', 'Duplicate SKU');
   if (item.sizeId && ctx.lists) {
-    const cat = ctx.lists.categories.find((c) => c.id === item.categoryId);
     const size = ctx.lists.sizes.find((s) => s.id === item.sizeId);
-    if (!size || !cat || size.group !== cat.group) errors.push("Size doesn't fit this category");
+    if (!size || !cat || size.group !== cat.group) warn('size', "Size doesn't fit this category");
   }
-  if (buildDescription(item, ctx.settings).length > 12000) errors.push('Description over 12,000 characters');
-  return { errors, warnings };
+  if (buildDescription(item, ctx.settings).length > 12000) warn('notes', 'Description over 12,000 characters');
+  return { missing, errors, warnings };
+}
+
+// Photo file names for a whole export, as Map(item id -> names). Items with a blank or
+// repeated SKU still get their own names, so photos can't land on the wrong listing.
+export function exportPhotoNames(items) {
+  const used = new Set(), names = new Map();
+  for (const it of items) {
+    const base = safeSku(it.sku) || 'item';
+    let name = base;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}-${n}`;
+    used.add(name.toLowerCase());
+    names.set(it.id, it.photos.map((_, i) => photoName(name, i)));
+  }
+  return names;
 }
 
 function csvCell(v) {
@@ -151,27 +192,27 @@ function csvCell(v) {
 
 // Column names exactly as in Crosslist's Template sheet so the Map step auto-matches.
 const COLUMNS = [
-  ['Title', (it) => it.title.trim()],
+  ['Title', (it) => (it.title || '').trim()],
   ['Description', (it, s) => buildDescription(it, s)],
-  ['Price', (it) => Number(it.price).toFixed(2)],
+  ['Price', (it) => (validPrice(it.price) ? Number(it.price).toFixed(2) : '')],
   ['Brand', (it) => (it.brand || '').trim()],
   ['Category id', (it) => it.categoryId],
   ['Size id', (it) => it.sizeId || ''],
   ['Condition', (it) => it.condition],
   ['Color', (it) => it.color || ''],
-  ['Images', (it) => it.photos.map((_, i) => photoName(it.sku, i)).join('|')],
+  ['Images', (it, s, names) => names.get(it.id).join('|')],
   ['Quantity', () => '1'],
-  ['Shipping weight', (it) => (num(it.weight) ? String(Math.round(Number(it.weight))) : '')],
-  ['Shipping weight unit', (it, s) => (num(it.weight) ? s.weightUnit : '')],
-  ['SKU', (it) => it.sku.trim()],
+  ['Shipping weight', (it) => (validWeight(it.weight) ? String(Math.round(Number(it.weight))) : '')],
+  ['Shipping weight unit', (it, s) => (validWeight(it.weight) ? s.weightUnit : '')],
+  ['SKU', (it) => (it.sku || '').trim()],
   ['Accept offers', (it, s) => (s.acceptOffers === 'yes' ? 'TRUE' : s.acceptOffers === 'no' ? 'FALSE' : '')],
   ['Internal note', (it) => (it.internalNote || '').trim()],
 ];
 
 // Columns that are blank for every row are left out, so nothing empty gets mapped.
-export function buildCsv(items, settings) {
-  const cols = COLUMNS.filter(([, fn]) => items.some((it) => fn(it, settings) !== ''));
+export function buildCsv(items, settings, names = exportPhotoNames(items)) {
+  const cols = COLUMNS.filter(([, fn]) => items.some((it) => fn(it, settings, names) !== ''));
   const lines = [cols.map(([h]) => csvCell(h)).join(',')];
-  for (const it of items) lines.push(cols.map(([, fn]) => csvCell(fn(it, settings))).join(','));
+  for (const it of items) lines.push(cols.map(([, fn]) => csvCell(fn(it, settings, names))).join(','));
   return lines.join('\r\n') + '\r\n';
 }

@@ -4,11 +4,12 @@ import { openCamera } from './camera.js';
 import {
   CONDITIONS, COLORS, MEASUREMENTS, relevantMeasurements, loadCachedLists, refreshLists,
   photoName, buildCsv, buildDescription, checkItem, safeSku,
+  REQUIRABLE, exportPhotoNames,
 } from './crosslist.js';
 
 // ---------- state ----------
 const SETTINGS_KEY = 'ql.settings.v1';
-const defaults = { skuPrefix: 'QL-', nextSku: 1, skuDigits: 4, weightUnit: 'Ounces', acceptOffers: '', defaultCondition: 'VeryGood', footer: '', listTab: 'todo' };
+const defaults = { skuPrefix: 'QL-', nextSku: 1, skuDigits: 4, weightUnit: 'Ounces', acceptOffers: '', defaultCondition: 'VeryGood', footer: '', listTab: 'todo', required: [] };
 let settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 let lists = loadCachedLists();
@@ -514,18 +515,17 @@ async function renderItem(id) {
   const refreshIssues = async () => {
     if (!root.isConnected) return;
     const all = (await db.allItems()).filter((i) => i.status !== 'exported' || i.id === item.id);
-    const { errors, warnings } = checkItem(item, { skuCounts: skuCounts(all), lists, settings });
+    const { missing, errors, warnings } = checkItem(item, { skuCounts: skuCounts(all), lists, settings });
     $('#issues').innerHTML = [...errors.map((e) => `<li class="err">${esc(e)}</li>`), ...warnings.map((w) => `<li class="warn">${esc(w)}</li>`)].join('')
       || '<li style="color:var(--ok)">Ready for Crosslist</li>';
     $('#descPrev').textContent = buildDescription(item, settings) || '(empty)';
-    // Red dot on every field that still blocks export
-    const FIELD = [[/SKU/, '#sku'], [/Title/, '#title'], [/price/i, '#price'], [/photo/i, '#photos'],
-      [/category/i, '#catBtn'], [/condition/i, '#condition'], [/Weight must/, '#weight'], [/Size/, '#sizeChips']];
-    const need = new Set(errors.flatMap((e) => FIELD.filter(([re]) => re.test(e)).map(([, sel]) => sel)));
-    for (const [, sel] of FIELD) {
+    // Red dot on every required field that isn't filled
+    const FIELD = { photos: '#photos', title: '#title', sku: '#sku', price: '#price', sex: '#sex', size: '#sizeChips', category: '#catBtn',
+      brand: '#brand', condition: '#condition', color: '#color', weight: '#weight', measurements: '#meas', notes: '#notes' };
+    for (const [key, sel] of Object.entries(FIELD)) {
       const el = $(sel);
-      const lab = sel === '#photos' ? el?.closest('.card')?.querySelector('h2') : el?.closest('label.f')?.querySelector(':scope > span');
-      lab?.classList.toggle('need', need.has(sel));
+      const lab = el.closest('label.f')?.querySelector(':scope > span') || el.closest('.card').querySelector('h2');
+      lab.classList.toggle('need', missing.includes(key));
     }
   };
   refreshIssues();
@@ -620,14 +620,15 @@ async function renderExport() {
     const el = document.createElement('button');
     el.className = 'xrow ' + (ok ? (picked.has(r.it.id) ? 'on' : 'off') : 'missing');
     el.innerHTML = `<div class="xthumb"></div>
-      <div class="xtext"><span class="xt">${esc(r.it.title || r.it.sku)}</span>
-        ${ok ? '' : `<span class="xsub">${esc(r.it.sku)} · ${esc(r.errors.join(', '))}</span>`}</div>
+      <div class="xtext"><span class="xt">${esc(r.it.title || r.it.sku || 'Untitled')}</span>
+        ${ok ? (r.warnings.length ? `<span class="xsub warn">Check: ${esc(r.warnings.join(', '))}</span>` : '')
+          : `<span class="xsub">${esc(r.it.sku)} · ${esc(r.errors.join(', '))}</span>`}</div>
       <div class="xbox">${ok
         ? '<img class="i-on" src="assets/check-on.svg" width="25" height="25" alt=""><img class="i-off" src="assets/check-off.svg" width="25.667" height="25.667" alt="">'
         : '<img src="assets/missing.svg" width="29" height="29" alt="">'}</div>`;
     el.querySelector('.xthumb').onclick = (e) => { e.stopPropagation(); go('#/item/' + r.it.id); };
     el.onclick = () => {
-      if (!ok) return toast('Missing: ' + r.errors.join(', ') + '. Tap the photo to fix.');
+      if (!ok) return toast('Required: ' + r.errors.join(', ') + '. Tap the photo to fix.');
       picked.has(r.it.id) ? picked.delete(r.it.id) : picked.add(r.it.id);
       el.classList.toggle('on', picked.has(r.it.id));
       el.classList.toggle('off', !picked.has(r.it.id));
@@ -674,15 +675,16 @@ async function renderExport() {
     go_.firstChild.textContent = 'BUILDING…';
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-      const csv = new File([buildCsv(items, settings)], `quick-listings-${stamp}.csv`, { type: 'text/csv' });
+      const names = exportPhotoNames(items);
+      const csv = new File([buildCsv(items, settings, names)], `quick-listings-${stamp}.csv`, { type: 'text/csv' });
       const files = [];
       for (const it of items) {
         for (let i = 0; i < it.photos.length; i++) {
           const blob = await db.getPhoto(it.photos[i]);
-          if (blob) files.push({ name: photoName(it.sku, i), data: blob });
+          if (blob) files.push({ name: names.get(it.id)[i], data: blob });
         }
       }
-      const zip = new File([await makeZip(files)], `quick-listings-photos-${stamp}.zip`, { type: 'application/zip' });
+      const zip = files.length ? new File([await makeZip(files)], `quick-listings-photos-${stamp}.zip`, { type: 'application/zip' }) : null;
       showOutputs(csv, zip, items);
     } catch (e) {
       toast('Export failed: ' + e.message);
@@ -703,10 +705,11 @@ async function renderExport() {
       b.onclick = fn;
       btns.appendChild(b);
     };
-    const canShare = navigator.canShare?.({ files: [csv, zip] });
-    if (canShare) add('Share / Save both', () => navigator.share({ files: [csv, zip], title: 'Quick Listings export' }).catch(() => {}), true);
+    const out = zip ? [csv, zip] : [csv];
+    const canShare = navigator.canShare?.({ files: out });
+    if (canShare) add(zip ? 'Share / Save both' : 'Share / Save CSV', () => navigator.share({ files: out, title: 'Quick Listings export' }).catch(() => {}), true);
     add('Download CSV', () => download(csv), !canShare);
-    add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => download(zip));
+    if (zip) add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => download(zip));
     $('#mark').textContent = `Move these ${items.length} to Archive`;
     $('#mark').onclick = async () => {
       for (const it of items) { it.status = 'exported'; it.exportedAt = Date.now(); await db.putItem(it); }
@@ -751,6 +754,10 @@ async function renderSettings() {
         <option value="no" ${settings.acceptOffers === 'no' ? 'selected' : ''}>No</option></select></label>
       <label class="f"><span>Text added to every description (shipping, returns…)</span><textarea id="footer">${esc(settings.footer)}</textarea></label>
     </div>
+    <div class="card"><h2>Required for export</h2>
+      <p class="hint">Items can’t be exported until the fields you select here are filled in. With none selected, anything can be exported.</p>
+      <div class="chips req" id="required">
+        ${REQUIRABLE.map(([k, l]) => `<button type="button" data-k="${k}">${l}</button>`).join('')}</div></div>
     <div class="card"><h2>Crosslist lists</h2>
       <p class="hint">${lists ? `${lists.categories.length} clothing categories and ${lists.sizes.length} sizes, updated ${new Date(lists.fetchedAt).toLocaleDateString()}.` : 'Not loaded yet.'}</p>
       <button class="btn block" id="refresh">Refresh from Crosslist</button></div>
@@ -762,6 +769,15 @@ async function renderSettings() {
   $('#skuPrefix').oninput = (e) => { settings.skuPrefix = e.target.value; saveSettings(); prev(); };
   $('#nextSku').oninput = (e) => { const n = parseInt(e.target.value, 10); if (n > 0) { settings.nextSku = n; saveSettings(); prev(); } };
   for (const k of ['weightUnit', 'defaultCondition', 'acceptOffers']) $('#' + k).onchange = (e) => { settings[k] = e.target.value; saveSettings(); };
+  view.querySelectorAll('#required button').forEach((b) => {
+    const draw = () => { const on = settings.required.includes(b.dataset.k); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
+    b.onclick = () => {
+      const k = b.dataset.k;
+      settings.required = settings.required.includes(k) ? settings.required.filter((x) => x !== k) : [...settings.required, k];
+      saveSettings(); draw();
+    };
+    draw();
+  });
   $('#footer').oninput = (e) => { settings.footer = e.target.value; saveSettings(); };
   $('#refresh').onclick = async () => {
     try { lists = await refreshLists(); toast('Crosslist lists updated'); render(); } catch (e) { toast('Could not load: ' + e.message); }
