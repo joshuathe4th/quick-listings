@@ -44,6 +44,8 @@ export async function openCamera({ mode = 'shoot', getItem, saveShot, saveTitle,
   titleIn.addEventListener('input', () => { clearTimeout(titleTimer); titleTimer = setTimeout(flushTitle, 400); });
   titleIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') titleIn.blur(); });
   titleIn.addEventListener('blur', flushTitle);
+  const onHide = () => { if (document.hidden) flushTitle(); };
+  document.addEventListener('visibilitychange', onHide);
 
   const label = () => {
     const it = getItem();
@@ -53,6 +55,7 @@ export async function openCamera({ mode = 'shoot', getItem, saveShot, saveTitle,
   };
 
   const close = async (reason = 'done') => {
+    document.removeEventListener('visibilitychange', onHide);
     await flushTitle();
     await queue;
     stream?.getTracks().forEach((t) => t.stop());

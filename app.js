@@ -71,7 +71,9 @@ $('#back').onclick = () => go(backTo);
 
 let backTo = '#/';     // last page that wasn't an item; the back arrow returns there
 let flushItem = null;  // saves the open item's latest edits; set while an item is open
-async function leaveItem() { const f = flushItem; flushItem = null; await f?.(); }
+let saveOpenItem = null;
+async function leaveItem() { const f = flushItem; flushItem = saveOpenItem = null; await f?.(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveOpenItem?.(); });
 
 $('#nav').onclick = async (e) => {
   const page = e.target.closest('button')?.dataset.page;
@@ -344,12 +346,12 @@ async function renderItem(id) {
   let dirty = false;
   const saveSoon = debounce(async () => { if (gone) return; dirty = false; item.updatedAt = Date.now(); await db.putItem(item); refreshIssues(); }, 300);
   const save = () => { dirty = true; saveSoon(); };
-  // Every edit saves itself. This catches one made just before leaving the page.
-  flushItem = async () => {
-    if (gone) return;
-    gone = true;
-    if (dirty) { item.updatedAt = Date.now(); await db.putItem(item); }
+  // Every edit saves itself. These catch one made just before leaving the page or the app.
+  saveOpenItem = async () => {
+    if (gone || !dirty) return;
+    dirty = false; item.updatedAt = Date.now(); await db.putItem(item);
   };
+  flushItem = async () => { await saveOpenItem(); gone = true; };
 
   const sizeOptions = () => {
     const cat = catById(item.categoryId);
