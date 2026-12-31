@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Quick Listings">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-tab.png" type="image/png">
+  <link rel="apple-touch-icon" href="icon-180.png?v=2">
+  <link rel="preload" href="assets/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <title>Quick Listings</title>
+</head>
+<body>
+  <header class="bar">
+    <button id="back" class="icon" aria-label="Back" hidden><img src="assets/back.svg" width="28" height="28" alt=""></button>
+    <a class="brand" href="#/">+ Quick Listings</a>
+    <h1 id="heading" class="page-title" hidden></h1>
+    <div id="tools"></div>
+  </header>
+  <main id="view"></main>
+  <nav id="nav" aria-label="Main">
+    <button data-page=""><span class="nav-i"><img class="off" src="assets/nav-items.svg" width="24" height="24" alt=""><img class="on" src="assets/nav-items-on.svg" width="24" height="24" alt=""></span>Items</button>
+    <button data-page="export"><span class="nav-i"><img class="off" src="assets/nav-export.svg" width="24" height="24" alt=""><img class="on" src="assets/nav-export-on.svg" width="24" height="24" alt=""></span>Export</button>
+    <button class="nav-new" data-page="item"><span class="nav-i"><img class="off" src="assets/nav-camera.svg" width="25.0831" height="22.75" alt=""><img class="on" src="assets/nav-camera-on.svg" width="25.0831" height="22.75" alt=""></span><span class="nav-l">Add New</span></button>
+    <button data-page="search"><span class="nav-i"><img class="off" src="assets/nav-search.svg" width="24" height="24" alt=""><img class="on" src="assets/nav-search-on.svg" width="24" height="24" alt=""></span>Search</button>
+    <button data-page="settings"><span class="nav-i"><img class="off" src="assets/nav-settings.svg" width="23.4014" height="21.4999" alt=""><img class="on" src="assets/nav-settings-on.svg" width="23.4014" height="21.4999" alt=""></span>Settings</button>
+  </nav>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

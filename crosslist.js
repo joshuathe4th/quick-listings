@@ -3,7 +3,9 @@
 // Template sheet (public): Categories, Sizes, Info, Template tabs.
 
 const SHEET = 'https://docs.google.com/spreadsheets/d/15H9yU2NMY68mjcZ132aPHsbqBadpk9Q28H9m0hu-m4w/gviz/tq?tqx=out:csv&sheet=';
-const CACHE_KEY = 'ql.crosslistLists.v1';
+import { storageKey } from './env.js';
+
+const CACHE_KEY = storageKey('ql.crosslistLists.v1');
 const CLOTHING_ROOT = 'Clothing, shoes & accessories';
 
 export const CONDITIONS = [

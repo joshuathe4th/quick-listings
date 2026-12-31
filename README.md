@@ -17,4 +17,10 @@ Phone-first web app for capturing garment photos and details, then exporting a
 ## Importing into Crosslist
 Crosslist › Import › Import from a CSV file → upload the CSV, then the photos ZIP → Map (column names match the template) → Import.
 
+## Development and live
+- Development: https://joshuathe4th.github.io/quick-listings/ is the root of `main` and updates with every merge.
+- Live (public link): https://joshuathe4th.github.io/quick-listings/live/ is the `live/` folder, a copy that only changes when published.
+- To publish: run `./publish.sh`, commit `live/`, and merge to `main`. Never edit `live/` by hand.
+- Each keeps its own listings, settings and offline cache on the device (`env.js`).
+
 When you change app files, bump `VERSION` in `sw.js` so phones pick up the update.

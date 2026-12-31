@@ -1,4 +1,5 @@
 import { db } from './db.js';
+import { storageKey } from './env.js';
 import { makeZip } from './zip.js';
 import { mountCamera } from './camera.js';
 import { sortable } from './sortable.js';
@@ -9,7 +10,7 @@ import {
 } from './crosslist.js';
 
 // ---------- state ----------
-const SETTINGS_KEY = 'ql.settings.v1';
+const SETTINGS_KEY = storageKey('ql.settings.v1');
 const defaults = { skuPrefix: 'QL-', nextSku: 1, skuDigits: 4, weightUnit: 'Ounces', acceptOffers: '', defaultCondition: 'VeryGood', footer: '', filter: 'all', view: 'grid', exportFilter: 'todo', exportView: 'list', required: [] };
 let settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
