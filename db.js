@@ -1,10 +1,12 @@
 // Tiny IndexedDB wrapper: "items" (listing data) and "photos" (image blobs).
+import { DB_NAME } from './env.js';
+
 let dbp;
 
 function open() {
   if (!dbp) {
     dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open('quick-listings', 1);
+      const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
         db.createObjectStore('items', { keyPath: 'id' });
