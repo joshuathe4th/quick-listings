@@ -192,7 +192,7 @@ async function renderList() {
   if (!archive && !selecting) {
     box.innerHTML = `
       <button class="tile add" id="addNew"><div class="tile-img"><img class="big" src="assets/plus.svg" width="32" height="32" alt="">
-        <img class="small" src="assets/plus-small.svg" width="11.4872" height="11.4872" alt=""></div><div class="tile-cap"><span>+ Add New</span></div></button>`;
+        <img class="small" src="assets/plus-small.svg" width="11.4872" height="11.4872" alt=""></div><div class="tile-cap"><span><span class="grid-only">+ </span>Add New</span></div></button>`;
     $('#addNew').onclick = newListing;
   }
   for (const it of shown) {
