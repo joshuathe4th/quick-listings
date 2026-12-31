@@ -9,7 +9,7 @@ import {
 
 // ---------- state ----------
 const SETTINGS_KEY = 'ql.settings.v1';
-const defaults = { skuPrefix: 'QL-', nextSku: 1, skuDigits: 4, weightUnit: 'Ounces', acceptOffers: '', defaultCondition: 'VeryGood', footer: '', listTab: 'todo', required: [] };
+const defaults = { skuPrefix: 'QL-', nextSku: 1, skuDigits: 4, weightUnit: 'Ounces', acceptOffers: '', defaultCondition: 'VeryGood', footer: '', filter: 'all', view: 'grid', exportFilter: 'todo', exportView: 'list', required: [] };
 let settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 let lists = loadCachedLists();
@@ -80,7 +80,7 @@ $('#nav').onclick = async (e) => {
   const page = e.target.closest('button')?.dataset.page;
   if (page === undefined) return;
   if (page === 'item') { await leaveItem(); return newListingCamera(); }
-  if (page === 'export' && selecting && settings.listTab !== 'done' && homePicked.size) pendingExport = [...homePicked];
+  if (page === 'export' && selecting && homePicked.size) pendingExport = [...homePicked];
   go('#/' + page);
 };
 
@@ -95,6 +95,7 @@ async function render() {
   });
   $('#heading').hidden = !page;
   $('.brand').hidden = !!page;
+  $('#tools').replaceChildren();
   view.classList.remove('flush');
   if (page) { selecting = false; homePicked.clear(); }
   if (page === 'item' && id) return renderItem(id);
@@ -102,6 +103,27 @@ async function render() {
   if (page === 'search') return renderSearch();
   if (page === 'settings') return renderSettings();
   return renderList();
+}
+
+// ---------- filter + grid/list switch in the header ----------
+const FILTERS = { all: 'All Items', todo: 'Unarchived', done: 'Archived' };
+const inFilter = (it, f) => f === 'all' || (it.status === 'exported') === (f === 'done');
+
+// filterKey / viewKey name the settings that hold this page's choices.
+function drawTools(items, filterKey, viewKey, filters = Object.keys(FILTERS)) {
+  $('#tools').innerHTML = `
+    <label class="pill">${FILTERS[settings[filterKey]]}<select aria-label="Show">
+      ${filters.map((f) => `<option value="${f}" ${settings[filterKey] === f ? 'selected' : ''}>${FILTERS[f]} (${items.filter((i) => inFilter(i, f)).length})</option>`).join('')}
+    </select></label>
+    <button class="vbtn" data-v="grid" aria-label="Grid view"><svg width="22" height="20" fill="currentColor">
+      ${[0, 8, 16].map((x) => `<rect x="${x}" width="6" height="9" rx="1"/><rect x="${x}" y="11" width="6" height="9" rx="1"/>`).join('')}</svg></button>
+    <button class="vbtn" data-v="list" aria-label="List view"><svg width="23" height="20" fill="currentColor">
+      ${[0, 8, 16].map((y) => `<rect y="${y}" width="4" height="4" rx="2"/><rect x="6" y="${y + 1}" width="17" height="2" rx="1"/>`).join('')}</svg></button>`;
+  $('#tools select').onchange = (e) => { settings[filterKey] = e.target.value; saveSettings(); render(); };
+  document.querySelectorAll('#tools .vbtn').forEach((b) => {
+    b.setAttribute('aria-pressed', b.dataset.v === settings[viewKey]);
+    b.onclick = () => { settings[viewKey] = b.dataset.v; saveSettings(); render(); };
+  });
 }
 
 // ---------- list ----------
@@ -112,31 +134,24 @@ let pendingExport = null; // ids chosen on the home screen in select mode
 async function renderList() {
   $('#heading').textContent = '';
   const all = (await db.allItems()).sort((a, b) => b.createdAt - a.createdAt);
-  const todo = all.filter((i) => i.status !== 'exported');
-  const done = all.filter((i) => i.status === 'exported');
-  const tab = settings.listTab === 'done' ? 'done' : 'todo';
-  const shown = tab === 'done' ? done : todo;
-  const counts = skuCounts(todo);
+  const shown = all.filter((i) => inFilter(i, settings.filter));
+  const archive = settings.filter === 'done';
+  const counts = skuCounts(all.filter((i) => i.status !== 'exported'));
+  if (!shown.length) selecting = false;
+  drawTools(all, 'filter', 'view');
 
   view.innerHTML = `
-    <div class="hero">
-      <button class="hero-new" id="new" aria-label="New item"><img src="assets/plus.svg" width="32" height="32" alt=""></button>
-      <button class="hero-cam" id="shoot" aria-label="Shoot photos"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt=""></button>
-    </div>
-    ${!lists ? '<p class="hint" style="margin:12px 0 0">Crosslist categories load the first time you’re online.</p>' : ''}
-    <div class="tabs">
+    ${!lists ? '<p class="hint" style="margin:4px 0">Crosslist categories load the first time you’re online.</p>' : ''}
+    <div class="tabs" ${shown.length ? '' : 'hidden'}>
       ${selecting ? `
         <button class="act" id="actDelete">Delete</button>
-        <button class="act" id="actArchive">${tab === 'done' ? 'Restore' : 'Archive'}</button>
+        <button class="act" id="actArchive">${archive ? 'Restore' : 'Archive'}</button>
         <button class="act" id="actDup">Duplicate</button>` : `
-        <button data-tab="todo" class="${tab === 'todo' ? 'on' : ''}">Items (${todo.length})</button>
-        <button data-tab="done" class="${tab === 'done' ? 'on' : ''}">Archive (${done.length})</button>`}
-      <button class="selbtn ${selecting ? 'on' : ''}" id="selToggle" aria-label="${selecting ? 'Done selecting' : 'Select items'}" ${shown.length ? '' : 'hidden'}>
-        <img src="assets/${selecting ? 'tile-check' : 'select-off'}.svg" width="24" height="24" alt=""></button>
+        <span class="hint">${shown.length} item${shown.length === 1 ? '' : 's'}</span>`}
+      <button class="link" id="selToggle">${selecting ? 'Done' : 'Select'}</button>
     </div>
-    <div class="tiles" id="items"></div>`;
+    <div class="${settings.view === 'list' ? 'rows' : 'tiles'}" id="items"></div>`;
 
-  view.querySelectorAll('.tabs button[data-tab]').forEach((b) => (b.onclick = () => { settings.listTab = b.dataset.tab; saveSettings(); render(); }));
   $('#selToggle').onclick = () => { selecting = !selecting; homePicked.clear(); render(); };
   for (const id of [...homePicked]) if (!shown.some((i) => i.id === id)) homePicked.delete(id);
   const pickedItems = () => shown.filter((i) => homePicked.has(i.id));
@@ -153,56 +168,63 @@ async function renderList() {
       const sel = pickedItems();
       if (!sel.length) return toast('Select items first');
       for (const it of [...sel].reverse()) await createItem(it);
-      settings.listTab = 'todo'; saveSettings();
+      if (archive) { settings.filter = 'all'; saveSettings(); }
       toast(`Duplicated ${sel.length}. Copies have new SKUs and no photos.`);
       selecting = false; homePicked.clear(); render();
     };
     $('#actArchive').onclick = async () => {
       const sel = pickedItems();
       if (!sel.length) return toast('Select items first');
-      const toArchive = tab !== 'done';
-      for (const it of sel) { it.status = toArchive ? 'exported' : 'draft'; await db.putItem(it); }
-      toast(`${toArchive ? 'Archived' : 'Restored'} ${sel.length}`);
+      const status = archive ? 'draft' : 'exported';
+      const change = sel.filter((it) => it.status !== status);
+      if (!change.length) return toast('Already in Archive');
+      for (const it of change) { it.status = status; await db.putItem(it); }
+      toast(`${archive ? 'Restored' : 'Archived'} ${change.length}`);
       selecting = false; homePicked.clear(); render();
     };
   }
-  $('#new').onclick = () => newListingCamera();
-  $('#shoot').onclick = async () => startShooting(await createItem());
 
   const box = $('#items');
-  if (!shown.length && tab === 'todo') {
-    box.innerHTML = `<button class="tile add" id="addNew"><div class="tile-img"><img src="assets/plus.svg" width="32" height="32" alt=""></div>
-      <div class="tile-cap"><span>+ Add New</span></div></button>`;
+  if (archive && !shown.length) box.outerHTML = '<p class="hint">Nothing archived yet. Exported items land here.</p>';
+  if (!archive && !selecting) {
+    box.innerHTML = `
+      <button class="tile add" id="addNew"><div class="tile-img"><img class="big" src="assets/plus.svg" width="32" height="32" alt="">
+        <img class="small" src="assets/plus-small.svg" width="11.4872" height="11.4872" alt=""></div><div class="tile-cap"><span>+ Add New</span></div></button>
+      <button class="tile add" id="shoot"><div class="tile-img"><img src="assets/camera-add.svg" width="32.2501" height="29.25" alt=""></div>
+        <div class="tile-cap"><span>Shoot Batch</span></div></button>`;
     $('#addNew').onclick = () => newListingCamera();
-  } else if (!shown.length) {
-    box.innerHTML = '<p class="hint">Nothing archived yet. Exported items land here.</p>';
+    $('#shoot').onclick = async () => startShooting(await createItem());
   }
   for (const it of shown) {
     const el = itemTile(it, counts);
+    if (it.status === 'exported' && settings.filter === 'all') el.querySelector('.tile-img').insertAdjacentHTML('afterend', '<span class="tag">Archived</span>');
     if (selecting) {
-      el.classList.add('selectable');
-      el.classList.toggle('picked', homePicked.has(it.id));
-      el.querySelector('.tile-img').insertAdjacentHTML('beforeend', '<span class="tick"><img src="assets/tile-check.svg" width="24" height="24" alt=""></span>');
+      makeSelectable(el, homePicked.has(it.id));
       el.onclick = () => {
         homePicked.has(it.id) ? homePicked.delete(it.id) : homePicked.add(it.id);
-        el.classList.toggle('picked', homePicked.has(it.id));
+        setPicked(el, homePicked.has(it.id));
       };
     }
     box.appendChild(el);
   }
 }
 
+const setPicked = (el, on) => { el.classList.toggle('picked', on); el.setAttribute('aria-pressed', on); };
+function makeSelectable(el, on) {
+  el.classList.add('selectable');
+  el.insertAdjacentHTML('beforeend', '<span class="tick"><img class="i-on" src="assets/tile-check.svg" width="24" height="24" alt=""><img class="i-off" src="assets/select-off.svg" width="24" height="24" alt=""></span>');
+  setPicked(el, on);
+}
+
 // One item as a photo tile; tapping it opens the item.
 function itemTile(it, counts) {
   const ready = !checkItem(it, { skuCounts: counts, lists, settings }).errors.length;
   const cap = esc(it.title?.trim() || it.sku);
-  const dot = it.status === 'exported' ? '' : ready
-    ? '<img src="assets/dot-ready.svg" width="11.0307" height="10.8815" alt="">'
-    : '<img src="assets/dot-missing.svg" width="10.9694" height="10.8815" alt="">';
+  const need = it.status === 'exported' || ready ? '' : '<span class="xneed">!</span>';
   const el = document.createElement('button');
   el.className = 'tile';
-  el.innerHTML = `<div class="tile-img"><span class="tile-sku">${esc(it.sku)}</span></div>
-    <div class="tile-cap"><span>${cap}</span>${dot}</div>`;
+  el.innerHTML = `<div class="tile-img"><span class="tile-sku">${esc(it.sku)}</span></div>${need}
+    <div class="tile-cap"><span>${cap}</span></div>`;
   el.title = it.status === 'exported' ? 'Exported' : ready ? 'Ready to export' : 'Missing info';
   el.onclick = () => go('#/item/' + it.id);
   if (it.photos?.[0]) db.getPhoto(it.photos[0]).then((b) => {
@@ -601,18 +623,21 @@ function pickCategory(sex, onPick) {
 // ---------- export ----------
 async function renderExport() {
   $('#heading').textContent = 'Export';
-  const all = (await db.allItems()).filter((i) => i.status !== 'exported').sort((a, b) => a.createdAt - b.createdAt);
-  const counts = skuCounts(all);
-  const rows = all.map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
-  const ready = rows.filter((r) => !r.errors.length);
-  const preset = pendingExport;
+  const all = (await db.allItems()).sort((a, b) => a.createdAt - b.createdAt);
+  const counts = skuCounts(all.filter((i) => i.status !== 'exported'));
+  const preset = pendingExport; // picked on the Items page
   pendingExport = null;
-  const picked = new Set(ready.filter((r) => !preset || preset.includes(r.it.id)).map((r) => r.it.id));
+  if (preset && all.some((i) => preset.includes(i.id) && !inFilter(i, settings.exportFilter))) settings.exportFilter = 'all';
+  const grid = settings.exportView === 'grid';
+  drawTools(all, 'exportFilter', 'exportView');
+  const rows = all.filter((i) => inFilter(i, settings.exportFilter)).map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
+  const ready = rows.filter((r) => !r.errors.length);
+  const picked = new Set(ready.filter((r) => (preset ? preset.includes(r.it.id) : r.it.status !== 'exported')).map((r) => r.it.id));
 
   view.innerHTML = `
     ${ready.length ? `<div class="xhead"><div><span class="hint" id="sum"></span><button class="link" id="toggleAll"></button></div>
       <button class="btn primary" id="build"></button></div>` : ''}
-    <div class="xlist" id="xlist">${rows.length ? '' : '<p class="hint" style="padding:0 10px">No items to export yet.</p>'}</div>
+    <div class="${grid ? 'tiles' : 'xlist'}" id="xlist">${rows.length ? '' : `<p class="hint" style="padding:0 10px">${settings.exportFilter === 'done' ? 'Nothing archived yet.' : 'No items to export yet.'}</p>`}</div>
     <div class="sheet" id="out" hidden>
       <div class="sheet-title">Files ready</div>
       <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map.</p>
@@ -622,9 +647,28 @@ async function renderExport() {
   view.classList.add('flush');
 
   const box = $('#xlist');
+  const els = new Map(); // item id -> its row or tile, for the ones that can be exported
+  const show = (id) => {
+    const on = picked.has(id), el = els.get(id);
+    if (grid) return setPicked(el, on);
+    el.classList.toggle('on', on);
+    el.classList.toggle('off', !on);
+  };
+  const toggle = (id) => { picked.has(id) ? picked.delete(id) : picked.add(id); show(id); update(); };
   for (const r of rows) {
     const ok = !r.errors.length;
+    if (grid) {
+      const tile = itemTile(r.it, counts);
+      if (ok) {
+        els.set(r.it.id, tile);
+        makeSelectable(tile, picked.has(r.it.id));
+        tile.onclick = () => toggle(r.it.id);
+      } else tile.classList.add('selectable'); // dimmed; tapping opens the item to fix it
+      box.appendChild(tile);
+      continue;
+    }
     const el = document.createElement('button');
+    if (ok) els.set(r.it.id, el);
     el.className = 'xrow ' + (ok ? (picked.has(r.it.id) ? 'on' : 'off') : 'missing');
     el.innerHTML = `<div class="xthumb"></div>
       <div class="xtext"><span class="xt">${esc(r.it.title || r.it.sku || 'Untitled')}</span>
@@ -636,10 +680,7 @@ async function renderExport() {
     el.querySelector('.xthumb').onclick = (e) => { e.stopPropagation(); go('#/item/' + r.it.id); };
     el.onclick = () => {
       if (!ok) return toast('Required: ' + r.errors.join(', ') + '. Tap the photo to fix.');
-      picked.has(r.it.id) ? picked.delete(r.it.id) : picked.add(r.it.id);
-      el.classList.toggle('on', picked.has(r.it.id));
-      el.classList.toggle('off', !picked.has(r.it.id));
-      update();
+      toggle(r.it.id);
     };
     box.appendChild(el);
     if (r.it.photos[0]) db.getPhoto(r.it.photos[0]).then((b) => {
@@ -666,8 +707,7 @@ async function renderExport() {
   }
   $('#toggleAll')?.addEventListener('click', () => {
     const allOn = selected().length === ready.length;
-    ready.forEach((r) => (allOn ? picked.delete(r.it.id) : picked.add(r.it.id)));
-    box.querySelectorAll('.xrow:not(.missing)').forEach((el) => { el.classList.toggle('on', !allOn); el.classList.toggle('off', allOn); });
+    ready.forEach((r) => { allOn ? picked.delete(r.it.id) : picked.add(r.it.id); show(r.it.id); });
     update();
   });
   $('#build')?.addEventListener('click', build);
