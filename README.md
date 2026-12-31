@@ -5,7 +5,7 @@ Phone-first web app for capturing garment photos and details, then exporting a
 
 - No build step, no server: plain HTML/CSS/JS. Data stays on the phone (IndexedDB).
 - Add New opens an item page with the camera live at the top and photos in a row below. Reopened items keep the camera off until the add photo tile is tapped.
-- The camera preview shows the whole picture that gets saved. Hold and drag a thumbnail to reorder.
+- The camera preview shows the whole picture that gets saved. Hold and drag a thumbnail to reorder; tap it to open it full screen, swipe between photos, or delete it.
 - Photos are resized to 1600px JPEGs and named `SKU_1.jpg`, `SKU_2.jpg`, … in the ZIP and the CSV `Images` column.
 - Clothing categories and sizes load from Crosslist's public CSV template and are cached for offline use.
 - Exported items move to Archive once both files are shared or downloaded. The files stay on screen, with an undo.

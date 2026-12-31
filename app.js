@@ -3,6 +3,7 @@ import { storageKey } from './env.js';
 import { makeZip } from './zip.js';
 import { mountCamera } from './camera.js';
 import { sortable } from './sortable.js';
+import { openLightbox } from './lightbox.js';
 import {
   CONDITIONS, COLORS, MEASUREMENTS, relevantMeasurements, loadCachedLists, refreshLists,
   buildCsv, buildDescription, checkItem, safeSku,
@@ -358,7 +359,9 @@ async function renderItem(id) {
   const saveNow = saveOpenItem;
   let stopCamera = null;
   let saving = null; // photos still being saved after the camera was closed
+  let closeLightbox = null;
   flushItem = async (forNew) => {
+    closeLightbox?.();
     await stopCamera?.(forNew);
     await saving;
     await saveNow();
@@ -492,23 +495,30 @@ async function renderItem(id) {
   const box = $('#photos');
   const imgs = new Map(); // photo id -> its <img>, reused so the row doesn't flicker after each shot
   const savePhotos = async () => { item.updatedAt = Date.now(); await db.putItem(item); };
+  const removePhoto = async (pid) => {
+    if (!confirm("Delete this photo? This can't be undone.")) return false;
+    item.photos = item.photos.filter((p) => p !== pid);
+    await savePhotos();
+    await db.deletePhoto(pid);
+    if (!gone) { drawPhotos(); refreshIssues(); }
+    return true;
+  };
+  const viewPhoto = (pid) => {
+    closeLightbox = openLightbox(item.photos.map((p) => ({ id: p, src: imgs.get(p)?.src })), pid, removePhoto);
+  };
   const photoEl = (pid) => {
     const d = document.createElement('div');
     d.className = 'ph';
     d.dataset.pid = pid;
     d.tabIndex = 0;
     d.setAttribute('role', 'group');
-    d.setAttribute('aria-label', 'Photo. Left and right arrow keys move it.');
+    d.setAttribute('aria-label', 'Photo. Enter opens it. Left and right arrow keys move it.');
     d.innerHTML = '<button type="button" class="ph-x" aria-label="Remove photo"><img src="assets/photo-remove.svg" width="19.5" height="19.5" alt=""></button>';
     if (imgs.get(pid)) d.prepend(imgs.get(pid));
-    d.querySelector('.ph-x').onclick = async () => {
-      if (!confirm('Remove this photo?')) return;
-      item.photos = item.photos.filter((p) => p !== pid);
-      await savePhotos();
-      await db.deletePhoto(pid);
-      drawPhotos(); refreshIssues();
-    };
+    d.querySelector('.ph-x').onclick = () => removePhoto(pid);
+    d.onclick = (e) => { if (!e.target.closest('.ph-x')) viewPhoto(pid); };
     d.onkeydown = async (e) => {
+      if (e.target === d && e.key === 'Enter') return viewPhoto(pid);
       const i = item.photos.indexOf(pid), j = i + ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] || 0);
       if (e.target !== d || i === j || !item.photos[j]) return;
       e.preventDefault();
