@@ -6,7 +6,8 @@ Phone-first web app for capturing garment photos and details, then exporting a
 - No build step, no server: plain HTML/CSS/JS. Data stays on the phone (IndexedDB).
 - Photos are resized to 1600px JPEGs and named `SKU_1.jpg`, `SKU_2.jpg`, … in the ZIP and the CSV `Images` column.
 - Clothing categories and sizes load from Crosslist's public CSV template and are cached for offline use.
-- The export screen blocks anything Crosslist would reject (its import is all-or-nothing).
+- Settings › Required for export sets which fields must be filled before an item can be exported. None are required by default.
+- Anything Crosslist may reject shows as a warning but doesn't block (its import is all-or-nothing).
 
 ## Run locally
     python3 -m http.server 8000   # then open http://localhost:8000

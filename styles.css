@@ -80,6 +80,7 @@ main.flush { padding-left: 0; padding-right: 0; }
   background: var(--row); border-bottom: 1px solid var(--line); }
 .xt { font: 700 20px/24px var(--bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xsub { font-size: 12px; line-height: 15px; color: var(--err); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xsub.warn { color: var(--warn); }
 .xbox { display: flex; align-items: center; justify-content: center; }
 .xbox img { display: block; }
 .xrow.on .xbox { background: var(--orange); }
@@ -125,6 +126,7 @@ textarea { min-height: 96px; resize: vertical; }
 .seg, .chips { display: grid; gap: 6px; border: 0; }
 .seg { grid-template-columns: repeat(3, 1fr); }
 .chips { grid-template-columns: repeat(7, 1fr); }
+.chips.req { grid-template-columns: 1fr 1fr; }
 .seg button, .chips button { min-height: 48px; border: 0; background: var(--grey); font: 700 17px var(--bold); padding: 0; }
 .seg button.on, .chips button.on { background: var(--black); color: var(--white); }
 #catBtn { background: var(--grey); justify-content: flex-start; font: 17px var(--text); }
