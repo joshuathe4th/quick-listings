@@ -677,7 +677,8 @@ function pickCategory(sex, onPick) {
 }
 
 // ---------- export ----------
-async function renderExport() {
+// done: the export just finished, so its files stay on screen after its items move.
+async function renderExport(done) {
   $('#heading').textContent = 'Export';
   const all = (await db.allItems()).sort((a, b) => a.createdAt - b.createdAt);
   const counts = skuCounts(all.filter((i) => i.status !== 'exported'));
@@ -695,7 +696,7 @@ async function renderExport() {
       <button class="btn primary" id="build"></button></div>` : ''}
     <div class="${grid ? 'tiles' : 'xlist'}" id="xlist">${rows.length ? '' : `<p class="hint" style="padding:0 10px">${settings.exportFilter === 'done' ? 'Nothing archived yet.' : 'No items to export yet.'}</p>`}</div>
     <div class="sheet" id="out" hidden>
-      <div class="sheet-title">Files ready</div>
+      <div class="sheet-title" id="outTitle">Files ready</div>
       <p class="hint">In Crosslist: Import › Import from a CSV file. Upload the CSV, then the photos ZIP, then Map.</p>
       <div id="outBtns" class="sheet-btns"></div>
       <button class="sbtn ghost" id="mark"></button>
@@ -710,7 +711,7 @@ async function renderExport() {
     el.classList.toggle('on', on);
     el.classList.toggle('off', !on);
   };
-  const toggle = (id) => { picked.has(id) ? picked.delete(id) : picked.add(id); show(id); update(); };
+  const toggle = (id) => { picked.has(id) ? picked.delete(id) : picked.add(id); show(id); update(); hideOutputs(); };
   for (const r of rows) {
     const ok = !r.errors.length;
     if (grid) {
@@ -749,6 +750,7 @@ async function renderExport() {
   }
 
   const selected = () => ready.filter((r) => picked.has(r.it.id)).map((r) => r.it);
+  const hideOutputs = () => { $('#out').hidden = true; }; // selection changed, files need rebuilding
   function update() {
     const sel = selected();
     if ($('#sum')) {
@@ -759,15 +761,16 @@ async function renderExport() {
     }
     const btn = $('#build');
     if (btn) { btn.disabled = !sel.length; btn.textContent = `Export ${sel.length}`; }
-    $('#out').hidden = true; // selection changed, files need rebuilding
   }
   $('#toggleAll')?.addEventListener('click', () => {
     const allOn = selected().length === ready.length;
     ready.forEach((r) => { allOn ? picked.delete(r.it.id) : picked.add(r.it.id); show(r.it.id); });
     update();
+    hideOutputs();
   });
   $('#build')?.addEventListener('click', build);
   update();
+  if (done) showOutputs(done);
 
   async function build() {
     const items = selected();
@@ -786,7 +789,7 @@ async function renderExport() {
         }
       }
       const zip = files.length ? new File([await makeZip(files)], `quick-listings-photos-${stamp}.zip`, { type: 'application/zip' }) : null;
-      showOutputs(csv, zip, items);
+      showOutputs({ csv, zip, ids: items.map((i) => i.id), saved: new Set(), moved: null });
     } catch (e) {
       toast('Export failed: ' + e.message);
     }
@@ -794,7 +797,11 @@ async function renderExport() {
     btn.textContent = `Export ${items.length}`;
   }
 
-  function showOutputs(csv, zip, items) {
+  // Items move to Archive once every file has been shared or downloaded.
+  // run.moved lists the ones this export moved, so they can be put back.
+  function showOutputs(run) {
+    const { csv, zip, ids, saved } = run;
+    const sheet = $('#out');
     $('#out').hidden = false;
     const btns = $('#outBtns');
     btns.innerHTML = '';
@@ -807,15 +814,57 @@ async function renderExport() {
     };
     const out = zip ? [csv, zip] : [csv];
     const canShare = navigator.canShare?.({ files: out });
-    if (canShare) add(zip ? 'Share / Save both' : 'Share / Save CSV', () => navigator.share({ files: out, title: 'Quick Listings export' }).catch(() => {}), true);
-    add('Download CSV', () => download(csv), !canShare);
-    if (zip) add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => download(zip));
-    $('#mark').textContent = `Move these ${items.length} to Archive`;
-    $('#mark').onclick = async () => {
-      for (const it of items) { it.status = 'exported'; it.exportedAt = Date.now(); await db.putItem(it); }
-      toast(`Moved ${items.length} to Archive`);
-      go('#/');
+    const setStatus = async (list, status) => {
+      const changed = [];
+      for (const id of list) {
+        const it = await db.getItem(id);
+        if (!it || it.status === status) continue;
+        it.status = status;
+        if (status === 'exported') it.exportedAt = Date.now();
+        await db.putItem(it);
+        changed.push(id);
+      }
+      return changed;
     };
+    const redraw = (pick) => {
+      if (!sheet.isConnected) return; // left the page while the files were saving
+      pendingExport = pick;
+      freeUrls();
+      return renderExport(run);
+    };
+    const archive = async () => {
+      if (run.moved) return;
+      run.moved = []; // set before the first await so two quick taps move items once
+      run.moved = await setStatus(ids, 'exported');
+      if (run.moved.length) toast(`Moved ${run.moved.length} to Archive`);
+      return redraw([]);
+    };
+    const save = (...files) => {
+      files.forEach((f) => saved.add(f));
+      if (out.every((f) => saved.has(f))) return archive();
+    };
+    if (canShare) add(zip ? 'Share / Save both' : 'Share / Save CSV', async () => {
+      try { await navigator.share({ files: out, title: 'Quick Listings export' }); } catch { return; } // cancelled
+      await save(...out);
+    }, true);
+    add('Download CSV', () => { download(csv); return save(csv); }, !canShare);
+    if (zip) add(`Download ZIP (${(zip.size / 1048576).toFixed(1)} MB)`, () => { download(zip); return save(zip); });
+    const mark = $('#mark');
+    if (run.moved) {
+      $('#outTitle').textContent = run.moved.length ? `Exported and moved ${run.moved.length} to Archive` : 'Exported';
+      mark.hidden = !run.moved.length;
+      mark.textContent = 'Undo move to Archive';
+      mark.onclick = async () => {
+        const back = await setStatus(run.moved, 'draft');
+        run.moved = null;
+        saved.clear();
+        toast(`Restored ${back.length}`);
+        return redraw(back);
+      };
+    } else {
+      mark.textContent = `Move ${ids.length === 1 ? 'this item' : `these ${ids.length}`} to Archive now`;
+      mark.onclick = archive;
+    }
     $('#out').scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
 }
