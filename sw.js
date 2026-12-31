@@ -1,7 +1,7 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = 'ql-v17';
+const VERSION = 'ql-v18';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'db.js', 'zip.js', 'crosslist.js', 'camera.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png',
-  'assets/back.svg', 'assets/plus.svg', 'assets/plus-small.svg', 'assets/camera-add.svg', 'assets/chevron-down.svg', 'assets/select-on.svg', 'assets/select-off.svg', 'assets/tile-check.svg',
+  'assets/back.svg', 'assets/plus.svg', 'assets/plus-small.svg', 'assets/camera-add.svg', 'assets/camera-close.svg', 'assets/photo-remove.svg', 'assets/chevron-down.svg', 'assets/select-on.svg', 'assets/select-off.svg', 'assets/tile-check.svg',
   'assets/poppins-500.woff2', 'assets/poppins-600.woff2',
   'assets/poppins-400.woff2', ...['items', 'export', 'camera', 'search', 'settings'].flatMap((n) => [`assets/nav-${n}.svg`, `assets/nav-${n}-on.svg`])];
 

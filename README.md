@@ -4,6 +4,7 @@ Phone-first web app for capturing garment photos and details, then exporting a
 [Crosslist](https://crosslist.com) CSV plus a matching ZIP of photos.
 
 - No build step, no server: plain HTML/CSS/JS. Data stays on the phone (IndexedDB).
+- Add New opens an item page with the camera live at the top and photos in a row below. Reopened items keep the camera off until the add photo tile is tapped.
 - Photos are resized to 1600px JPEGs and named `SKU_1.jpg`, `SKU_2.jpg`, … in the ZIP and the CSV `Images` column.
 - Clothing categories and sizes load from Crosslist's public CSV template and are cached for offline use.
 - Settings › Required for export sets which fields must be filled before an item can be exported. None are required by default.
