@@ -1,6 +1,7 @@
 import { db } from './db.js';
 import { makeZip } from './zip.js';
 import { mountCamera } from './camera.js';
+import { sortable } from './sortable.js';
 import {
   CONDITIONS, COLORS, MEASUREMENTS, relevantMeasurements, loadCachedLists, refreshLists,
   buildCsv, buildDescription, checkItem, safeSku,
@@ -367,7 +368,7 @@ async function renderItem(id) {
 
   view.innerHTML = `
     <div class="card"><div class="cam" id="camera" hidden></div><div class="photos" id="photos"></div>
-      <p class="hint" id="photoHint">First photo is the cover. Tap a photo to move it.</p></div>
+      <p class="hint" id="photoHint">First photo is the cover. Hold and drag to reorder.</p></div>
 
     <div class="card"><h2>Basics</h2>
       <div class="grid2">
@@ -379,7 +380,7 @@ async function renderItem(id) {
       </div></label>
       <label class="f"><span>Size</span><div class="chips" id="sizeChips">
         ${SIZE_CHIPS.map((z) => `<button type="button" data-v="${z}">${z}</button>`).join('')}</div>
-        <input id="sizeText" placeholder="Other size, e.g. 32, 10, 32x30" autocomplete="off" style="margin-top:6px" value="${esc(SIZE_CHIPS.includes(item.sizeLabel) ? '' : item.sizeLabel)}">
+        <input id="sizeText" placeholder="Other size, e.g. 32, 10, 32x30" autocomplete="off" value="${esc(SIZE_CHIPS.includes(item.sizeLabel) ? '' : item.sizeLabel)}">
         <span class="hint" id="sizeHint"></span></label>
       <label class="f"><span>Category</span><button type="button" class="btn block" id="catBtn"></button></label>
       <div class="grid2">
@@ -392,7 +393,7 @@ async function renderItem(id) {
         <label class="f"><span>Color</span><select id="color"><option value="">—</option>
           ${COLORS.map((c) => `<option ${item.color === c ? 'selected' : ''}>${c}</option>`).join('')}
         </select></label>
-        <label class="f"><span>Weight (${settings.weightUnit === 'Grams' ? 'g' : 'oz'}, whole number)</span><input id="weight" inputmode="numeric" value="${esc(item.weight)}"></label>
+        <label class="f"><span>Weight (${settings.weightUnit === 'Grams' ? 'g' : 'oz'})</span><input id="weight" inputmode="numeric" value="${esc(item.weight)}"></label>
       </div>
     </div>
 
@@ -402,7 +403,7 @@ async function renderItem(id) {
     <div class="card"><h2>Description</h2>
       <label class="f"><span>Notes (shown to buyers)</span><textarea id="notes">${esc(item.notes)}</textarea></label>
       <details><summary class="hint">Preview full description</summary><pre class="hint" id="descPrev" style="white-space:pre-wrap"></pre></details>
-      <label class="f" style="margin-top:10px"><span>Internal note (private, not published)</span><input id="internalNote" value="${esc(item.internalNote)}"></label>
+      <label class="f"><span>Internal note (private, not published)</span><input id="internalNote" value="${esc(item.internalNote)}"></label>
     </div>
 
     <div class="card" id="issuesCard"><h2>Before export</h2><ul class="issues" id="issues"></ul></div>
@@ -479,32 +480,41 @@ async function renderItem(id) {
   // photos: a scrolling row under the camera while it's open, otherwise a grid with the add buttons
   const box = $('#photos');
   const imgs = new Map(); // photo id -> its <img>, reused so the row doesn't flicker after each shot
-  let moving = null;      // photo whose move arrows are showing
+  const savePhotos = async () => { item.updatedAt = Date.now(); await db.putItem(item); };
   const photoEl = (pid) => {
     const d = document.createElement('div');
-    d.className = 'ph' + (moving === pid ? ' sel' : '');
-    d.innerHTML = `<button type="button" class="ph-x" data-a="x" aria-label="Remove photo"><img src="assets/photo-remove.svg" width="19.5" height="19.5" alt=""></button>
-      ${moving === pid ? '<div class="tools"><button type="button" data-a="l" aria-label="Move left">◀</button><button type="button" data-a="r" aria-label="Move right">▶</button></div>' : ''}`;
+    d.className = 'ph';
+    d.dataset.pid = pid;
+    d.tabIndex = 0;
+    d.setAttribute('role', 'group');
+    d.setAttribute('aria-label', 'Photo. Left and right arrow keys move it.');
+    d.innerHTML = '<button type="button" class="ph-x" aria-label="Remove photo"><img src="assets/photo-remove.svg" width="19.5" height="19.5" alt=""></button>';
     if (imgs.get(pid)) d.prepend(imgs.get(pid));
-    d.onclick = async (e) => {
-      const a = e.target.closest('button')?.dataset.a;
-      const i = item.photos.indexOf(pid);
-      if (i < 0) return;
-      if (!a) { moving = moving === pid ? null : pid; return drawPhotos(); }
-      if (a === 'x') {
-        if (!confirm('Remove this photo?')) return;
-        item.photos.splice(i, 1);
-        await db.deletePhoto(pid);
-      } else {
-        const j = a === 'l' ? i - 1 : i + 1;
-        if (j < 0 || j >= item.photos.length) return;
-        [item.photos[i], item.photos[j]] = [item.photos[j], item.photos[i]];
-      }
-      await db.putItem(item);
+    d.querySelector('.ph-x').onclick = async () => {
+      if (!confirm('Remove this photo?')) return;
+      item.photos = item.photos.filter((p) => p !== pid);
+      await savePhotos();
+      await db.deletePhoto(pid);
       drawPhotos(); refreshIssues();
+    };
+    d.onkeydown = async (e) => {
+      const i = item.photos.indexOf(pid), j = i + ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] || 0);
+      if (e.target !== d || i === j || !item.photos[j]) return;
+      e.preventDefault();
+      [item.photos[i], item.photos[j]] = [item.photos[j], item.photos[i]];
+      await savePhotos();
+      await drawPhotos();
+      box.querySelector(`[data-pid="${pid}"]`)?.focus();
     };
     return d;
   };
+  const drag = sortable(box, async (order) => {
+    if (gone) return;
+    // Photos taken during the drag aren't in the row yet; they stay at the end.
+    item.photos = [...order, ...item.photos.filter((p) => !order.includes(p))];
+    drawPhotos();
+    await savePhotos();
+  });
   const drawPhotos = async (toEnd = false) => {
     for (const pid of [...item.photos]) {
       if (imgs.has(pid)) continue;
@@ -516,6 +526,7 @@ async function renderItem(id) {
       img.alt = '';
       imgs.set(pid, img);
     }
+    if (drag.active) return; // redrawn when the photo is dropped
     const x = box.scrollLeft;
     const open = !!stopCamera;
     box.classList.toggle('strip', open);
