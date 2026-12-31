@@ -113,6 +113,15 @@ async function render() {
 const FILTERS = { all: 'All Items', todo: 'Unarchived', done: 'Archived' };
 const inFilter = (it, f) => f === 'all' || (it.status === 'exported') === (f === 'done');
 
+// Under All Items, archived items get their own section below the rest.
+const archivedLast = (a, b) => (a.status === 'exported') - (b.status === 'exported');
+function archivedHeading(items) {
+  const h = document.createElement('h2');
+  h.className = 'section';
+  h.textContent = `Archived (${items.filter((i) => i.status === 'exported').length})`;
+  return h;
+}
+
 // filterKey / viewKey name the settings that hold this page's choices.
 function drawTools(items, filterKey, viewKey, filters = Object.keys(FILTERS)) {
   $('#tools').innerHTML = `
@@ -138,7 +147,7 @@ let pendingExport = null; // ids chosen on the home screen in select mode
 async function renderList() {
   $('#heading').textContent = '';
   const all = (await db.allItems()).sort((a, b) => b.createdAt - a.createdAt);
-  const shown = all.filter((i) => inFilter(i, settings.filter));
+  const shown = all.filter((i) => inFilter(i, settings.filter)).sort(archivedLast);
   const archive = settings.filter === 'done';
   const counts = skuCounts(all.filter((i) => i.status !== 'exported'));
   if (!shown.length) selecting = false;
@@ -197,8 +206,8 @@ async function renderList() {
     $('#addNew').onclick = newListing;
   }
   for (const it of shown) {
+    if (settings.filter === 'all' && it.status === 'exported' && !$('.section', box)) box.appendChild(archivedHeading(shown));
     const el = itemTile(it, counts);
-    if (it.status === 'exported' && settings.filter === 'all') el.querySelector('.tile-img').insertAdjacentHTML('afterend', '<span class="tag">Archived</span>');
     if (selecting) {
       makeSelectable(el, homePicked.has(it.id));
       el.onclick = () => {
@@ -687,7 +696,7 @@ async function renderExport(done) {
   if (preset && all.some((i) => preset.includes(i.id) && !inFilter(i, settings.exportFilter))) settings.exportFilter = 'all';
   const grid = settings.exportView === 'grid';
   drawTools(all, 'exportFilter', 'exportView');
-  const rows = all.filter((i) => inFilter(i, settings.exportFilter)).map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
+  const rows = all.filter((i) => inFilter(i, settings.exportFilter)).sort(archivedLast).map((it) => ({ it, ...checkItem(it, { skuCounts: counts, lists, settings }) }));
   const ready = rows.filter((r) => !r.errors.length);
   const picked = new Set(ready.filter((r) => (preset ? preset.includes(r.it.id) : r.it.status !== 'exported')).map((r) => r.it.id));
 
@@ -714,6 +723,7 @@ async function renderExport(done) {
   const toggle = (id) => { picked.has(id) ? picked.delete(id) : picked.add(id); show(id); update(); hideOutputs(); };
   for (const r of rows) {
     const ok = !r.errors.length;
+    if (settings.exportFilter === 'all' && r.it.status === 'exported' && !$('.section', box)) box.appendChild(archivedHeading(all));
     if (grid) {
       const tile = itemTile(r.it, counts);
       if (ok) {
